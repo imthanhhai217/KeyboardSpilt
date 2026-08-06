@@ -1,0 +1,13 @@
+# phụ thuộc cho test_resource/run-test.js (cài bằng: npm i puppeteer-core)
+node_modules/
+package-lock.json
+
+# ảnh kết quả — run-test.js ghi đè lại mỗi lần chạy, ~24MB mỗi lượt
+test_resource/output/
+
+# cài đặt riêng của máy, không dùng chung được
+.claude/settings.local.json
+.claude/.current-edit-file
+.claude/logs/
+
+.DS_Store

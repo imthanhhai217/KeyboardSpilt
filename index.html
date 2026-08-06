@@ -1,0 +1,1994 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Keyboard Splitter — tách phím từ ảnh bàn phím</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+<style>
+  :root{
+    --bg:#12121a; --panel:#1c1c27; --panel2:#242434; --line:#333348;
+    --fg:#e8e8f2; --muted:#9494ad; --accent:#8b7cf6; --accent2:#5eead4;
+    --danger:#f87171; --ok:#4ade80;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--fg);height:100vh;overflow:hidden;
+    display:flex;flex-direction:column;
+    font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
+  header{padding:14px 20px;border-bottom:1px solid var(--line);display:flex;
+    align-items:center;gap:14px;flex-wrap:wrap;background:var(--panel)}
+  h1{font-size:16px;margin:0;font-weight:600}
+  h1 small{color:var(--muted);font-weight:400;font-size:12px;margin-left:8px}
+  .grow{flex:1}
+  button{background:var(--panel2);color:var(--fg);border:1px solid var(--line);
+    border-radius:8px;padding:7px 13px;font-size:13px;cursor:pointer;font-family:inherit}
+  button:hover:not(:disabled){border-color:var(--accent);background:#2c2c40}
+  button:disabled{opacity:.4;cursor:not-allowed}
+  button.primary{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:500}
+  button.primary:hover:not(:disabled){background:#7c6bf0}
+  button.ghost{background:transparent}
+  select,input[type=text],input[type=password],textarea{background:var(--panel2);color:var(--fg);
+    border:1px solid var(--line);border-radius:6px;padding:5px 8px;font:inherit;font-size:13px}
+  textarea{width:100%;resize:vertical;font-size:11px;line-height:1.45;
+    font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+  .aimsg{font-size:11px;line-height:1.5}
+  .aimsg.err{color:var(--danger)} .aimsg.ok{color:var(--ok)}
+  /* Thông báo lỗi của API chứa URL và tên metric dài không có chỗ ngắt, mà khối
+     .row lại là flex nên chữ không xuống dòng — cả panel bị nong rộng ra và
+     trượt ngang, che mất phần bên trái. Cho hai khối chữ này về block và ép
+     ngắt được ở bất kỳ đâu; overflow-x của panel là chốt chặn cuối. */
+  .row.aimsg, .row.hint{display:block}
+  .aimsg, .hint{overflow-wrap:anywhere}
+  .row input, .row select, .row textarea{min-width:0}
+  label.chk{display:inline-flex;align-items:center;gap:6px;cursor:pointer;color:var(--muted)}
+  main{display:flex;flex:1;min-height:0;overflow:hidden}
+  header{flex-shrink:0}
+  #stage{flex:1;overflow:auto;padding:20px;display:flex;align-items:flex-start;
+    justify-content:center;position:relative}
+  #drop{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;
+    justify-content:center;gap:14px;text-align:center;color:var(--muted);
+    border:2px dashed var(--line);margin:20px;border-radius:14px;transition:.15s}
+  #drop.hot{border-color:var(--accent);background:rgba(139,124,246,.07);color:var(--fg)}
+  #drop.hidden{display:none}
+  #drop b{display:block;color:var(--fg);font-size:16px;margin-bottom:4px}
+  #wrap{position:relative;display:none;line-height:0;max-width:100%}
+  #wrap canvas{max-width:100%;height:auto;display:block;border-radius:8px}
+  #overlay{position:absolute;left:0;top:0;cursor:crosshair}
+  /* Thanh kéo rộng 5px nhưng vùng bắt chuột nới ra hai bên bằng ::before, nếu
+     không thì phải trỏ trúng đúng 5px mới kéo được. */
+  #gutter{flex-shrink:0;width:5px;cursor:col-resize;background:var(--line);
+    position:relative;transition:background .15s}
+  #gutter::before{content:'';position:absolute;top:0;bottom:0;left:-4px;right:-4px}
+  #gutter:hover,#gutter.drag{background:var(--accent)}
+  body.resizing{cursor:col-resize;user-select:none}
+  aside{width:340px;flex-shrink:0;background:var(--panel);
+    display:flex;flex-direction:column;overflow:hidden}
+  #panel{flex:1;min-height:0;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain}
+  .sec{border-bottom:1px solid var(--line)}
+  .sec > summary{list-style:none;cursor:pointer;user-select:none;padding:11px 14px;
+    display:flex;align-items:center;gap:8px;font-size:11px;text-transform:uppercase;
+    letter-spacing:.09em;color:var(--muted);font-weight:600}
+  .sec > summary::-webkit-details-marker{display:none}
+  .sec > summary:hover{background:var(--panel2);color:var(--fg)}
+  .sec > summary::after{content:'▾';margin-left:auto;font-size:12px;
+    transition:transform .15s;letter-spacing:0}
+  .sec[open] > summary::after{transform:rotate(180deg)}
+  .secbody{padding:0 14px 12px}
+  .row{display:flex;gap:8px;align-items:center;margin-bottom:8px;flex-wrap:wrap}
+  .row:last-child{margin-bottom:0}
+  .row > span{color:var(--muted);font-size:12px;min-width:86px}
+  .row > b{font-size:12px;width:34px;text-align:right;font-variant-numeric:tabular-nums}
+  input[type=range]{flex:1;accent-color:var(--accent);min-width:80px}
+  #list{max-height:40vh;overflow-y:auto;padding:6px 8px}
+  .keyrow{display:flex;align-items:center;gap:6px;padding:4px 6px;border-radius:6px}
+  .keyrow:hover{background:var(--panel2)}
+  .keyrow.sel{background:rgba(139,124,246,.18);outline:1px solid var(--accent)}
+  .keyrow .idx{color:var(--muted);font-size:11px;width:26px;text-align:right;flex-shrink:0;
+    font-variant-numeric:tabular-nums}
+  .keyrow input{flex:1;min-width:0}
+  .keyrow .dim{color:var(--muted);font-size:10px;width:56px;text-align:right;flex-shrink:0}
+  .keyrow button{padding:3px 6px;font-size:11px;line-height:1}
+  .rowsep{color:var(--muted);font-size:10px;text-transform:uppercase;letter-spacing:.08em;
+    padding:10px 8px 3px;border-top:1px solid var(--line);margin-top:6px}
+  #exports .row{margin-bottom:8px}
+  #dlbar{flex-shrink:0;padding:12px 14px;border-top:1px solid var(--line);
+    background:var(--panel);display:flex;flex-direction:column;gap:8px}
+  #dlbar button{width:100%}
+  #status{font-size:12px;color:var(--muted);padding:0 20px}
+  #status.err{color:var(--danger)} #status.ok{color:var(--ok)}
+  .hint{color:var(--muted);font-size:11px;line-height:1.5}
+  kbd{background:var(--panel2);border:1px solid var(--line);border-radius:4px;
+    padding:1px 5px;font-size:11px;font-family:ui-monospace,monospace}
+</style>
+</head>
+<body>
+
+<header>
+  <h1>⌨️ Keyboard Splitter <small>tách từng phím từ ảnh bàn phím</small></h1>
+  <span id="status">Nạp ảnh để bắt đầu.</span>
+  <span class="grow"></span>
+  <button id="btnPick">Chọn ảnh</button>
+  <button id="btnDetect" class="primary" disabled>Dò phím tự động</button>
+  <input type="file" id="file" accept="image/*" hidden>
+</header>
+
+<main>
+  <div id="stage">
+    <div id="drop">
+      <div><b>Kéo thả ảnh bàn phím vào đây</b>
+        hoặc bấm “Chọn ảnh”, hoặc dán bằng <kbd>⌘V</kbd> / <kbd>Ctrl+V</kbd></div>
+    </div>
+    <div id="wrap">
+      <canvas id="src"></canvas>
+      <canvas id="overlay"></canvas>
+    </div>
+  </div>
+
+  <div id="gutter" title="Kéo để đổi bề rộng cột — bấm đúp để về mặc định"></div>
+
+  <aside>
+   <div id="panel">
+    <details class="sec" id="genSec">
+      <summary>Sinh ảnh bằng AI</summary>
+      <div class="secbody">
+        <div class="row"><span>Nhà cung cấp</span>
+          <select id="aiProv" style="flex:1">
+            <option value="google">Google Gemini</option>
+            <option value="openai">OpenAI</option>
+          </select></div>
+        <div class="row"><span>API key</span>
+          <input type="password" id="aiKey" placeholder="dán key vào đây" style="flex:1"></div>
+        <div class="row hint">Key nằm trong <code>localStorage</code> của trình duyệt
+          này và được gửi thẳng từ máy bạn tới nhà cung cấp — không qua máy chủ nào
+          khác. Đừng dùng trên máy chung.</div>
+        <div class="row"><span>Model</span>
+          <input type="text" id="aiModel" style="flex:1"></div>
+        <div class="row"><span id="aiSizeLbl">Tỉ lệ</span>
+          <input type="text" id="aiSize" style="flex:1"></div>
+        <div class="row"><span id="aiExtraLbl">Độ phân giải</span>
+          <input type="text" id="aiExtra" style="flex:1"></div>
+        <div class="row hint" id="aiProvNote"></div>
+        <div class="row"><span>Chủ đề</span>
+          <select id="aiTheme" style="flex:1"></select></div>
+        <div class="row" id="aiCustomRow" style="display:none"><span>Tên chủ đề</span>
+          <input type="text" id="aiCustom" placeholder="vd Cyberpunk Neon" style="flex:1"></div>
+        <div class="row"><span>Biến thể</span>
+          <select id="aiVar" style="flex:1">
+            <option value="base">Giống ảnh mẫu</option>
+            <option value="rand">Ngẫu nhiên</option>
+          </select>
+          <button id="aiDice" class="ghost" title="Gieo lại biến thể">🎲</button></div>
+        <div class="row hint" id="aiVarNote"></div>
+        <div class="row"><textarea id="aiPrompt" rows="9"></textarea></div>
+        <div class="row">
+          <button id="aiCopy" class="ghost" style="flex:1">Copy prompt</button>
+          <button id="aiReset" class="ghost" style="flex:1">Dựng lại</button>
+        </div>
+        <div class="row"><button id="aiGo" class="primary" style="flex:1">
+          ✨ Tạo ảnh &amp; nạp vào công cụ</button></div>
+        <div class="row aimsg" id="aiMsg">Sinh ảnh xong sẽ tự nạp và dò phím luôn.</div>
+      </div>
+    </details>
+
+    <details class="sec" open>
+      <summary>Tham số dò phím</summary>
+      <div class="secbody">
+      <div class="row"><label class="chk"><input type="checkbox" id="auto" checked>
+        Tự dò ngưỡng (khuyên dùng)</label></div>
+      <div class="row"><span>Màu nền</span>
+        <i id="bgSwatch" style="width:22px;height:22px;border-radius:5px;
+           border:1px solid var(--line);flex-shrink:0"></i>
+        <button id="btnPickBg" class="ghost" style="flex:1">Hút màu nền</button></div>
+      <div class="row" id="flatRow" style="display:none"><span>Vùng trong suốt</span>
+        <select id="flat" style="flex:1">
+          <option value="auto">Ghép nền tự động</option>
+          <option value="gray">Ghép nền xám 50%</option>
+          <option value="white">Ghép nền trắng</option>
+          <option value="black">Ghép nền đen</option>
+        </select></div>
+      <div class="row man"><span>Sáng hơn nền</span>
+        <input type="range" id="up" min="2" max="40" value="6"><b id="upV">6</b></div>
+      <div class="row man"><span>Phím tối lệch nền</span>
+        <input type="range" id="dn" min="20" max="400" value="130"><b id="dnV">130</b></div>
+      <div class="row"><span>Ngưỡng viền phím</span>
+        <input type="range" id="loose" min="3" max="60" value="13"><b id="looseV">13</b></div>
+      <div class="row"><span>Phím nhỏ nhất</span>
+        <input type="range" id="minSide" min="4" max="120" value="14"><b id="minSideV">14</b></div>
+      <div class="row"><span>Số phím mỗi hàng</span>
+        <input type="text" id="rowSpec" placeholder="vd 9-11-10-9-9-5" style="flex:1"></div>
+      <div class="row hint">Bỏ trống thì máy tự đoán. Điền vào (đếm từ hàng trên
+        cùng xuống) thì máy chỉ nhận tổ hợp tham số nào ra đúng cấu trúc đó —
+        chắc ăn hơn hẳn với ảnh khó.</div>
+      <div class="row"><label class="chk"><input type="checkbox" id="showMask">
+        Xem mặt nạ (vùng hồng = phần sẽ cắt ra)</label></div>
+      <div class="row hint">Mặt nạ hụt mất chân phím → giảm “ngưỡng viền phím”.
+        Mặt nạ lem sang bóng đổ hoặc dính phím kề bên → tăng lên.</div>
+      <div class="row hint">Kéo chuột trên ảnh để thêm phím thủ công · click để chọn ·
+        <kbd>Del</kbd> để xoá.</div>
+      </div>
+    </details>
+
+    <details class="sec">
+      <summary>Đặt tên</summary>
+      <div class="secbody">
+      <div class="row">
+        <span>Kiểu bàn phím</span>
+        <select id="layout" style="flex:1">
+          <option value="auto">Tự động (neo từ hàng Space)</option>
+          <option value="none">Không đặt tên (key_1, key_2…)</option>
+        </select>
+      </div>
+      <div class="row">
+        <button id="btnRename" class="ghost" style="flex:1">Đặt lại tên theo layout</button>
+      </div>
+      </div>
+    </details>
+
+    <details class="sec">
+      <summary>Sửa tay</summary>
+      <div class="secbody">
+      <div class="row">
+        <button id="btnMerge" class="ghost" style="flex:1" disabled>Gộp phím đã chọn</button>
+        <button id="btnSplit" class="ghost" style="flex:1" disabled>Chia phím…</button>
+      </div>
+      <div class="row hint">Shift + click để chọn nhiều phím rồi <b>Gộp</b> (dùng khi
+        một phím bị vỡ thành nhiều mảnh). Chọn một phím rồi <b>Chia</b> khi nhiều
+        phím bị dính làm một.</div>
+      </div>
+    </details>
+
+    <details class="sec" id="listSec" open>
+      <summary><span id="listHead">Chưa có phím nào</span></summary>
+      <div id="list"></div>
+    </details>
+
+    <details class="sec" id="exports">
+      <summary>Tuỳ chọn xuất ảnh</summary>
+      <div class="secbody">
+      <div class="row"><span>Nền</span>
+        <select id="alphaMode" style="flex:1">
+          <option value="mask">Trong suốt — theo hình phím</option>
+          <option value="round">Trong suốt — bo góc chữ nhật</option>
+          <option value="none">Giữ nguyên nền</option>
+        </select></div>
+      <div class="row"><span>Co viền</span>
+        <input type="range" id="erode" min="0" max="6" value="1"><b id="erodeV">1</b></div>
+      <div class="row"><span>Mượt viền</span>
+        <input type="range" id="feather" min="0" max="5" value="1"><b id="featherV">1</b></div>
+      <div class="row"><label class="chk"><input type="checkbox" id="decon" checked>
+        Khử ám màu nền ở mép</label></div>
+      <div class="row hint">Bấm “PNG” ở mỗi dòng để tải riêng từng phím.</div>
+      </div>
+    </details>
+   </div>
+
+   <div id="dlbar">
+     <button id="btnZip" disabled>⬇︎ Tải ZIP — mỗi phím 1 PNG</button>
+     <button id="btnSprite" disabled>⬇︎ Tải sprite sheet + JSON</button>
+   </div>
+  </aside>
+</main>
+
+<script>
+/* ═══════════════════════════ state ═══════════════════════════ */
+let img = null;
+let keys = [];            // [{x,y,w,h,name,row}]
+let selected = -1;
+let marked = new Set();   // chọn nhiều phím để gộp
+let LUM = null;           // Float32Array độ sáng ảnh gốc
+let RGB = null;           // Uint8ClampedArray màu ảnh gốc
+let BGL = 0;              // độ sáng nền
+let BGC = [0, 0, 0];      // màu nền
+let IMG = null, SMALL = null;        // ảnh đầy đủ / bản thu nhỏ để quét tham số
+let IMG_R = null, SMALL_R = null;    // hai bản trên sau khi cắt bỏ khung viền
+let framed = false;
+let SIL = null;           // mặt nạ hình phím dùng chung cho cắt và xem trước
+let manualBg = null;      // màu nền do người dùng hút bằng ống hút
+let bgLabel = '';
+let picking = false;
+let maskPreview = null;
+
+const $ = id => document.getElementById(id);
+const srcCv = $('src'), ovCv = $('overlay');
+const sctx = srcCv.getContext('2d', { willReadFrequently: true });
+const octx = ovCv.getContext('2d');
+const W = () => srcCv.width, H = () => srcCv.height;
+
+const setStatus = (m, c='') => { const s = $('status'); s.textContent = m; s.className = c; };
+
+/* ═══════════════════════════ nạp ảnh ═════════════════════════ */
+function loadImage(src, after){
+  const im = new Image();
+  im.onload = () => {
+    img = im;
+    const flat = paintSource(im);
+    prepareLuminance();
+    $('drop').classList.add('hidden');
+    $('wrap').style.display = 'block';
+    syncOverlaySize();
+    keys = []; selected = -1; marked.clear(); maskPreview = null; SIL = null;
+    renderList(); drawOverlay();
+    $('btnDetect').disabled = false;
+    const notes = [flat && 'đã ghép nền cho vùng trong suốt', framed && 'đã gọt khung viền']
+      .filter(Boolean).join(' · ');
+    setStatus(`Ảnh ${W()}×${H()}px${notes ? ' — ' + notes : ''} — bấm “Dò phím tự động”.`);
+    after?.();
+  };
+  im.onerror = () => setStatus('Không đọc được ảnh.', 'err');
+  im.src = src;
+}
+
+/* PNG trong suốt: canvas trả về RGB(0,0,0) ở mọi pixel alpha = 0, tức là
+   "đen kịt" — toàn bộ vùng trong suốt sẽ bị coi là một phím khổng lồ và mọi
+   thứ phía sau sai hết. Nên phải ghép ảnh lên một nền ĐẶC trước khi đọc
+   pixel. Màu nền lấy từ chính vành ngoài ảnh nếu vành đó còn đủ pixel đục
+   (giữ nguyên hành vi cũ với ảnh có nền thật); nếu vành ngoài cũng trong
+   suốt thì dùng xám 50% — nó cách xa cả keycap trắng lẫn keycap tối, nên
+   ngưỡng hai chiều đều rộng.
+   Trả về số pixel trong suốt đã ghép (0 = ảnh vốn đã đục hoàn toàn).       */
+function paintSource(im){
+  const w = im.naturalWidth, h = im.naturalHeight;
+  srcCv.width = ovCv.width = w; srcCv.height = ovCv.height = h;
+  sctx.clearRect(0, 0, w, h);
+  sctx.drawImage(im, 0, 0);
+
+  const d = sctx.getImageData(0, 0, w, h).data;
+  let clear = 0;
+  for (let p = 0; p < w*h; p++) if (d[p*4+3] < 250) clear++;
+  $('flatRow').style.display = clear ? '' : 'none';
+  if (!clear) return 0;
+
+  const fixed = { gray:[128,128,128], white:[255,255,255], black:[0,0,0] }[$('flat').value];
+  const c = fixed || opaqueRingColor(d, w, h) || [128,128,128];
+  sctx.globalCompositeOperation = 'destination-over';   // tô XUỐNG DƯỚI ảnh
+  sctx.fillStyle = `rgb(${c[0]},${c[1]},${c[2]})`;
+  sctx.fillRect(0, 0, w, h);
+  sctx.globalCompositeOperation = 'source-over';
+  return clear;
+}
+
+// trung vị màu của các pixel ĐỤC trên vành ngoài; null nếu vành gần như rỗng
+function opaqueRingColor(d, w, h){
+  const m = 2, rr = [], gg = [], bb = [];
+  let seen = 0;
+  const take = p => {
+    seen++;
+    if (d[p*4+3] > 250){ rr.push(d[p*4]); gg.push(d[p*4+1]); bb.push(d[p*4+2]); }
+  };
+  for (let x = m; x < w - m; x += 2){ take(m*w + x); take((h-1-m)*w + x); }
+  for (let y = m; y < h - m; y += 2){ take(y*w + m); take(y*w + w-1-m); }
+  if (!seen || rr.length < seen * 0.5) return null;
+  const med = a => { a.sort((p, q) => p - q); return a[a.length >> 1]; };
+  return [med(rr), med(gg), med(bb)];
+}
+
+$('flat').onchange = () => {
+  if (!img) return;
+  paintSource(img);
+  prepareLuminance();
+  keys = []; selected = -1; marked.clear(); maskPreview = null; SIL = null;
+  renderList(); drawOverlay();
+  setStatus('Đã ghép lại nền — bấm “Dò phím tự động”.');
+};
+function readFile(f){
+  if (!f || !f.type.startsWith('image/')) return;
+  const r = new FileReader(); r.onload = e => loadImage(e.target.result); r.readAsDataURL(f);
+}
+function syncOverlaySize(){
+  ovCv.style.width = srcCv.clientWidth + 'px';
+  ovCv.style.height = srcCv.clientHeight + 'px';
+}
+addEventListener('resize', syncOverlaySize);
+
+$('btnPick').onclick = () => $('file').click();
+$('file').onchange = e => readFile(e.target.files[0]);
+$('drop').onclick = () => $('file').click();
+['dragenter','dragover'].forEach(t => document.addEventListener(t, e => {
+  e.preventDefault(); $('drop').classList.add('hot'); }));
+['dragleave','drop'].forEach(t => document.addEventListener(t, e => {
+  e.preventDefault(); $('drop').classList.remove('hot'); }));
+document.addEventListener('drop', e => readFile(e.dataTransfer.files[0]));
+document.addEventListener('paste', e => {
+  for (const it of e.clipboardData.items)
+    if (it.type.startsWith('image/')) return readFile(it.getAsFile());
+});
+
+/* ═════════════════════ tiền xử lý độ sáng ════════════════════ */
+function prepareLuminance(){
+  const w = W(), h = H();
+  RGB = sctx.getImageData(0, 0, w, h).data;
+  const d = RGB;
+  LUM = new Float32Array(w * h);
+  for (let p = 0, i = 0; p < w * h; p++, i += 4)
+    LUM[p] = 0.299 * d[i] + 0.587 * d[i+1] + 0.114 * d[i+2];
+  IMG = { rgb: RGB, lum: LUM, w, h };
+
+  // bản thu nhỏ, chỉ dùng để quét tham số cho nhanh
+  const step = Math.max(1, Math.ceil(Math.max(w, h) / 640));
+  if (step === 1) SMALL = IMG;
+  else {
+    const w2 = (w / step) | 0, h2 = (h / step) | 0;
+    const r2 = new Uint8ClampedArray(w2 * h2 * 4), l2 = new Float32Array(w2 * h2);
+    for (let y = 0; y < h2; y++)
+      for (let x = 0; x < w2; x++){
+        const s = (y*step) * w + x*step, t = y*w2 + x;
+        r2[t*4] = d[s*4]; r2[t*4+1] = d[s*4+1]; r2[t*4+2] = d[s*4+2]; r2[t*4+3] = 255;
+        l2[t] = LUM[s];
+      }
+    SMALL = { rgb: r2, lum: l2, w: w2, h: h2 };
+  }
+  SMALL.step = step;
+
+  // cắt bỏ khung viền / lề trơn quanh ảnh trước mọi thứ khác
+  SMALL_R = trimToContent(SMALL);
+  const ox = SMALL_R.ox * step, oy = SMALL_R.oy * step;
+  IMG_R = cropCtx(IMG, ox, oy,
+                  Math.min(w - ox, SMALL_R.w * step),
+                  Math.min(h - oy, SMALL_R.h * step));
+  framed = !!(SMALL_R.ox || SMALL_R.oy);
+
+  setBg(bgCandidates(SMALL_R)[0].c);
+}
+
+const lumOf = c => 0.299*c[0] + 0.587*c[1] + 0.114*c[2];
+function setBg(c){
+  BGC = c; BGL = lumOf(c);
+  $('bgSwatch').style.background = `rgb(${c[0]},${c[1]},${c[2]})`;
+  $('bgSwatch').title = `nền rgb(${c.join(',')})`;
+}
+
+/* Màu nền không phải lúc nào cũng nằm ở vành ngoài ảnh: ảnh keycap hay có
+   khung/viền trắng bao quanh, lấy vành ngoài sẽ ra màu khung chứ không phải
+   màu nền thật, và khi đó MỌI thứ phía sau đều sai. Nên đưa ra vài ứng viên
+   rồi để vòng quét tự chọn cái nào cho kết quả tốt nhất. */
+function ringMedian(ctx, inset){
+  const { rgb, w, h } = ctx;
+  const m = Math.max(1, Math.round(Math.min(w, h) * inset));
+  const rr = [], gg = [], bb = [];
+  const take = p => { rr.push(rgb[p*4]); gg.push(rgb[p*4+1]); bb.push(rgb[p*4+2]); };
+  for (let x = m; x < w - m; x += 2){ take(m*w + x); take((h-1-m)*w + x); }
+  for (let y = m; y < h - m; y += 2){ take(y*w + m); take(y*w + w-1-m); }
+  if (!rr.length) return null;
+  const med = a => { a.sort((p, q) => p - q); return a[a.length >> 1]; };
+  return [med(rr), med(gg), med(bb)];
+}
+
+// màu xuất hiện nhiều nhất (lượng tử hoá 16 mức mỗi kênh)
+function colorMode(ctx){
+  const { rgb, w, h } = ctx, hist = new Map();
+  for (let p = 0; p < w*h; p++){
+    const k = (rgb[p*4] >> 4) << 8 | (rgb[p*4+1] >> 4) << 4 | (rgb[p*4+2] >> 4);
+    hist.set(k, (hist.get(k) || 0) + 1);
+  }
+  let bk = -1, bc = 0;
+  for (const [k, c] of hist) if (c > bc){ bc = c; bk = k; }
+  if (bk < 0) return null;
+  let n = 0, s = [0,0,0];
+  for (let p = 0; p < w*h; p++){
+    const k = (rgb[p*4] >> 4) << 8 | (rgb[p*4+1] >> 4) << 4 | (rgb[p*4+2] >> 4);
+    if (k === bk){ s[0] += rgb[p*4]; s[1] += rgb[p*4+1]; s[2] += rgb[p*4+2]; n++; }
+  }
+  return [s[0]/n, s[1]/n, s[2]/n].map(Math.round);
+}
+
+/* Bề dày khung viền đồng nhất bao quanh ảnh (nếu có). Nhiều ảnh keycap được
+   xuất kèm một khung trắng; lấy màu ở vành ngoài sẽ ra màu khung chứ không
+   phải nền thật giữa các phím. */
+function frameSides(ctx){
+  const { rgb, w, h } = ctx;
+  const c0 = ringMedian(ctx, 0.004);
+  if (!c0) return [0,0,0,0];
+  const near = p => Math.abs(rgb[p*4] - c0[0]) + Math.abs(rgb[p*4+1] - c0[1]) +
+                    Math.abs(rgb[p*4+2] - c0[2]) < 24;
+  const rowUni = y => { let n = 0; for (let x = 0; x < w; x++) if (near(y*w + x)) n++; return n > w*0.97; };
+  const colUni = x => { let n = 0; for (let y = 0; y < h; y++) if (near(y*w + x)) n++; return n > h*0.97; };
+  let t = 0, b = 0, l = 0, r = 0;
+  while (t < h*0.4 && rowUni(t)) t++;
+  while (b < h*0.4 && rowUni(h-1-b)) b++;
+  while (l < w*0.4 && colUni(l)) l++;
+  while (r < w*0.4 && colUni(w-1-r)) r++;
+  return [t, b, l, r];
+}
+
+/* Gọt dần mọi dải đồng nhất quanh mép cho tới khi chạm phím. Phải lặp: khung
+   nhiều lớp, hoặc khi thu nhỏ ảnh bị làm tròn thì lượt đầu hay sót lại vài
+   cột khung ở mép — sót một cột thôi là hộp phím ngoài cùng đã bị kéo dài ra
+   tới đó. Gọt cả phần lề nền trơn cũng không sao: nền vẫn là nền. */
+function trimToContent(ctx){
+  let cur = ctx, ox = 0, oy = 0;
+  for (let i = 0; i < 4; i++){
+    const [t, b, l, r] = frameSides(cur);
+    if (!t && !b && !l && !r) break;
+    const w2 = cur.w - l - r, h2 = cur.h - t - b;
+    if (w2 < cur.w * 0.2 || h2 < cur.h * 0.2) break;
+    cur = cropCtx(cur, l, t, w2, h2);
+    ox += l; oy += t;
+  }
+  return { ...cur, ox, oy };
+}
+
+// cắt lấy vùng bên trong khung; hộp tìm được sẽ được cộng lại offset
+function cropCtx(ctx, x0, y0, w2, h2){
+  if (!x0 && !y0 && w2 === ctx.w && h2 === ctx.h) return { ...ctx, ox:0, oy:0 };
+  const rgb = new Uint8ClampedArray(w2*h2*4), lum = new Float32Array(w2*h2);
+  for (let y = 0; y < h2; y++)
+    for (let x = 0; x < w2; x++){
+      const s = (y0+y)*ctx.w + (x0+x), t = y*w2 + x;
+      rgb[t*4] = ctx.rgb[s*4]; rgb[t*4+1] = ctx.rgb[s*4+1];
+      rgb[t*4+2] = ctx.rgb[s*4+2]; rgb[t*4+3] = 255;
+      lum[t] = ctx.lum[s];
+    }
+  return { rgb, lum, w:w2, h:h2, ox:x0, oy:y0, step:ctx.step };
+}
+
+function bgCandidates(ctx){
+  const out = [];
+  const push = (c, label) => {
+    if (!c) return;
+    if (out.some(o => Math.abs(o.c[0]-c[0]) + Math.abs(o.c[1]-c[1]) + Math.abs(o.c[2]-c[2]) < 12)) return;
+    out.push({ c, label });
+  };
+  const [ft,, fl] = frameSides(ctx);
+  const fi = Math.max(ft, fl);
+  push(ringMedian(ctx, 0.004), 'vành ngoài');
+  if (fi > 1) push(ringMedian(ctx, (fi + 3) / Math.min(ctx.w, ctx.h)), 'trong khung viền');
+  push(colorMode(ctx),         'màu phổ biến nhất');
+  push(ringMedian(ctx, 0.10),  'vành trong 10%');
+  push(ringMedian(ctx, 0.20),  'vành trong 20%');
+  return out;
+}
+
+/* ═══════════════════════ dò phím ═════════════════════════════
+   Ý tưởng: bóng đổ *tối hơn* nền, keycap trắng *sáng hơn* nền, keycap tối
+   thì tối hơn nền rất nhiều. Nên dùng độ lệch CÓ DẤU sẽ loại được bóng —
+   thứ vẫn hay nối liền các phím kề nhau khi dùng |độ lệch|.
+
+   Lượt 1 (mặt nạ chặt): chỉ còn mặt phím → chiếu ngang tìm hàng, chiếu dọc
+   trong từng hàng tìm cột → lưới ô, mỗi ô đúng một phím.
+   Lượt 2 (mặt nạ lỏng): trong từng ô, ôm sát lấy cả chân vát và bóng đổ.
+   Chữ trên phím không bao giờ thành hộp riêng vì ta cắt theo lưới, không
+   theo contour.                                                            */
+
+/* Phím sáng nhận theo độ sáng (sáng hơn nền quá `up`), phím tối nhận theo
+   KHOẢNG CÁCH MÀU tới nền (quá `dn`). Dùng độ sáng cho cả hai chiều thì hỏng:
+   phím xanh lá và phím đỏ mận có độ sáng chỉ nhỉnh hơn bóng đổ chút ít, nên
+   ngưỡng nào cũng hoặc nuốt cả bóng hoặc để lọt nửa phím. Đo trên ảnh thật:
+   phím màu tối cách nền ~250–270 đơn vị RGB, còn bóng và đế chỉ ~96–110. */
+function buildMask(ctx, bgl, bgc, up, dn){
+  const lum = ctx.lum, rgb = ctx.rgb, n = lum.length;
+  const m = new Uint8Array(n), dn2 = dn * dn;
+  for (let i = 0; i < n; i++){
+    if (lum[i] - bgl > up){ m[i] = 1; continue; }
+    const j = i*4;
+    const dr = rgb[j] - bgc[0], dg = rgb[j+1] - bgc[1], db = rgb[j+2] - bgc[2];
+    if (dr*dr + dg*dg + db*db > dn2) m[i] = 1;
+  }
+  return m;
+}
+
+/* Chiếu cột theo KHOẢNG PHỦ: mỗi cột lấy chiều dài từ pixel phím đầu tiên tới
+   pixel phím cuối cùng, thay vì đếm số pixel. Phím màu tối thường có dải bevel
+   trung tính vắt ngang thân, đếm pixel thì cột đó tụt xuống dưới ngưỡng và cắt
+   đôi phím; nhưng mép trên và mép dưới của cột đó vẫn là phím, nên khoảng phủ
+   vẫn trải hết chiều cao. Khe thật giữa hai phím thì không có pixel phím nào,
+   khoảng phủ bằng 0. */
+function colSpan(ctx, m, y0, y1){
+  const w = ctx.w, p = new Int32Array(w);
+  const first = new Int32Array(w).fill(-1), last = new Int32Array(w).fill(-1);
+  for (let y = y0; y < y1; y++){
+    const o = y * w;
+    for (let x = 0; x < w; x++)
+      if (m[o + x]){ if (first[x] < 0) first[x] = y; last[x] = y; }
+  }
+  for (let x = 0; x < w; x++) p[x] = first[x] < 0 ? 0 : last[x] - first[x] + 1;
+  return p;
+}
+
+/* Mặt nạ hình phím bằng ngưỡng trễ (hysteresis).
+   Đo trên ảnh thật, so với nền thì: mặt phím sáng Δ ≈ +12…+14, phím tối
+   Δ ≈ −170, CHÂN VÁT Δ ≈ −17…−52, còn bóng đổ chỉ Δ ≈ −2…−11. Chân vát tối
+   hơn nền nên luật "sáng hơn +up hoặc tối hơn −dn" bỏ sót nó — đó là lý do
+   mặt nạ chỉ phủ được mặt phím. Nhưng chân vát và bóng đổ KHÔNG chồng lấn
+   nhau, nên tách được: lấy mặt phím làm vùng mạnh rồi lan sang mọi pixel kề
+   bên có |Δ| > tLow. Chân vát dính liền mặt phím nên được nuốt trọn; bóng đổ
+   nằm dưới tLow nên bị bỏ. */
+function buildSilhouette(ctx, bgl, bgc, up, dn, tLow){
+  const lum = ctx.lum, rgb = ctx.rgb, n = lum.length, w = ctx.w, h = ctx.h;
+  const dn2 = dn * dn;
+  const lvl = new Uint8Array(n);            // 2 = mạnh, 1 = yếu, 0 = nền
+  const out = new Uint8Array(n);
+  const q = new Int32Array(n);
+  let head = 0, tail = 0;
+  for (let i = 0; i < n; i++){
+    const d = lum[i] - bgl, j = i*4;
+    const dr = rgb[j] - bgc[0], dg = rgb[j+1] - bgc[1], db = rgb[j+2] - bgc[2];
+    if (d > up || dr*dr + dg*dg + db*db > dn2){ lvl[i] = 2; out[i] = 1; q[tail++] = i; }
+    else if (d > tLow || d < -tLow) lvl[i] = 1;
+  }
+  while (head < tail){
+    const p = q[head++], x = p % w, y = (p - x) / w;
+    if (x > 0   && lvl[p-1] === 1 && !out[p-1]){ out[p-1] = 1; q[tail++] = p-1; }
+    if (x < w-1 && lvl[p+1] === 1 && !out[p+1]){ out[p+1] = 1; q[tail++] = p+1; }
+    if (y > 0   && lvl[p-w] === 1 && !out[p-w]){ out[p-w] = 1; q[tail++] = p-w; }
+    if (y < h-1 && lvl[p+w] === 1 && !out[p+w]){ out[p+w] = 1; q[tail++] = p+w; }
+  }
+  return out;
+}
+
+function rowProfile(ctx, m){
+  const { w, h } = ctx, p = new Int32Array(h);
+  for (let y = 0, i = 0; y < h; y++){ let s = 0; for (let x = 0; x < w; x++, i++) s += m[i]; p[y] = s; }
+  return p;
+}
+function colProfile(ctx, m, y0, y1){
+  const w = ctx.w, p = new Int32Array(w);
+  for (let y = y0; y < y1; y++){ const o = y * w; for (let x = 0; x < w; x++) p[x] += m[o + x]; }
+  return p;
+}
+
+// các đoạn liên tiếp có giá trị vượt ngưỡng, dài tối thiểu minLen
+function bands(prof, thr, minLen){
+  const out = []; let s = -1;
+  for (let i = 0; i < prof.length; i++){
+    if (prof[i] > thr){ if (s < 0) s = i; }
+    else if (s >= 0){ if (i - s >= minLen) out.push([s, i]); s = -1; }
+  }
+  if (s >= 0 && prof.length - s >= minLen) out.push([s, prof.length]);
+  return out;
+}
+
+/* Gộp hai dải cách nhau bằng một khe MẢNH BẤT THƯỜNG.
+   Vệt sáng/bevel chạy dọc thân phím, hoặc hoạ tiết in trên phím trùng màu nền,
+   cắt biên dạng thành hai mảnh cách nhau vài pixel — trong khi khe thật giữa
+   hai phím rộng gấp nhiều lần. Ngay cả khi MỌI phím trong hàng đều bị cắt đôi,
+   trung vị các khe vẫn rơi vào nhóm khe thật (nhóm này luôn nhiều hơn hoặc
+   bằng nhóm khe giả), nên ngưỡng 40% trung vị tách sạch hai nhóm. Hàng không
+   bị cắt thì mọi khe xấp xỉ trung vị, không khe nào lọt xuống dưới → không đổi. */
+function mergeHairlineGaps(bs){
+  if (bs.length < 3) return bs;
+  const gaps = bs.slice(1).map(([s], i) => s - bs[i][1]);
+  const med = [...gaps].sort((a, b) => a - b)[gaps.length >> 1];
+  const thr = med * 0.4;
+  if (thr < 1) return bs;
+  const out = [bs[0].slice()];
+  for (let i = 1; i < bs.length; i++){
+    if (gaps[i-1] < thr) out[out.length-1][1] = bs[i][1];
+    else out.push(bs[i].slice());
+  }
+  return out;
+}
+
+function dropThinBands(bs){
+  if (bs.length < 3) return bs;
+  const hs = bs.map(([s, e]) => e - s).sort((a, b) => a - b);
+  const med = hs[hs.length >> 1];
+  const keep = bs.filter(([s, e]) => e - s > med * 0.45);
+  return keep.length ? keep : bs;
+}
+
+// nới mỗi dải ra tới trung điểm khe với dải kế bên → ô không chồng nhau
+function toCells(bs, lo, hi){
+  return bs.map(([s, e], i) => [
+    i === 0            ? lo : (bs[i-1][1] + s) >> 1,
+    i === bs.length-1  ? hi : (e + bs[i+1][0]) >> 1,
+  ]);
+}
+
+function detect(ctx, bgl, bgc, up, dn, tLow, minSide, rFrac, useSpan){
+  const { w, h } = ctx;
+  const strict = buildMask(ctx, bgl, bgc, up, dn);              // chia ô
+  const sil    = buildSilhouette(ctx, bgl, bgc, up, dn, tLow);  // trọn hình phím
+
+  // Ngưỡng tuyệt đối (2% chiều rộng) không dùng được với ảnh JPEG nhiễu hoặc
+  // đế bàn phím loang sáng — khe giữa hai hàng vẫn còn hàng trăm pixel "khác
+  // nền" nên không đáy nào chạm ngưỡng. Lấy ngưỡng theo chính biên dạng.
+  const rp = rowProfile(ctx, strict);
+  const sorted = Float64Array.from(rp).sort();
+  const p5 = sorted[Math.floor(sorted.length * 0.05)];
+  const p95 = sorted[Math.floor(sorted.length * 0.95)];
+  const rThr = Math.max(w * 0.02, p5 + (p95 - p5) * (rFrac || 0));
+  // Vệt sáng chạy ngang (LED, mép kim loại) tạo ra những dải rất mỏng xen
+  // giữa các hàng phím thật — bỏ dải nào mỏng hơn nửa trung vị.
+  const rb = mergeHairlineGaps(dropThinBands(bands(rp, rThr, Math.max(6, minSide))));
+  const rc = toCells(rb, 0, h);
+  const boxes = [];
+
+  rb.forEach(([y0, y1], ri) => {
+    const cProf = useSpan ? colSpan(ctx, strict, y0, y1)
+                          : colProfile(ctx, strict, y0, y1);
+    const cb = mergeHairlineGaps(
+      bands(cProf, (y1 - y0) * (useSpan ? 0.35 : 0.10), Math.max(6, minSide)));
+    /* Ô đầu và ô cuối chỉ được nới ra bằng nửa khe thường, không kéo tới mép
+       ảnh. Hàng ASDF thụt vào so với các hàng khác, nếu ô đầu kéo tới mép thì
+       nó ôm luôn phần phím Shift của hàng dưới nhô ra trong khoảng đó. */
+    let mg = 0;
+    if (cb.length > 1){
+      const gaps = cb.slice(1).map(([s2], i) => s2 - cb[i][1]).sort((a, b) => a - b);
+      mg = Math.max(2, Math.round(gaps[gaps.length >> 1] / 2));
+    }
+    const [cy0, cy1] = rc[ri];
+
+    /* Ranh giới giữa hai ô = cột RỖNG NHẤT trong khe, không phải trung điểm khe.
+       Mặt nạ chặt chỉ bắt được MẶT phím, còn chân vát tối của phím thì không —
+       nên dải cột của một phím bắt đầu muộn hơn mép thật của nó. Cắt ở trung
+       điểm khe thì chân vát bên trái của phím phải rơi vào ô của phím trái:
+       phím trái phình rộng hơn thân nó (hộp "M" trùm sang), phím phải bị lẹm
+       mất một dải tối (Shift / Backspace / Enter). Khe thật thì không có pixel
+       hình phím nào, nên cột rỗng nhất mới là chỗ cắt đúng.
+       Hai đầu hàng không có khe để dò, nới ra theo hình phím tới khi chạm nền. */
+    const sProf = colProfile(ctx, sil, cy0, cy1);
+    const lowThr = Math.max(1, Math.round((cy1 - cy0) * 0.05));
+    const valley = (a, b) => {                      // giữa dải rỗng nhất trong [a,b)
+      if (b <= a) return a;
+      let mn = Infinity;
+      for (let x = a; x < b; x++) if (sProf[x] < mn) mn = sProf[x];
+      let s = -1, best = [a, a + 1];
+      for (let x = a; x <= b; x++){
+        if (x < b && sProf[x] === mn){ if (s < 0) s = x; }
+        else if (s >= 0){ if (x - s > best[1] - best[0]) best = [s, x]; s = -1; }
+      }
+      return (best[0] + best[1]) >> 1;
+    };
+    const grow = (from, dir, lim) => {              // bám hình phím ra phía ngoài
+      let x = from;
+      for (let n = 0; n < lim; n++){
+        const nx = x + dir;
+        if (nx < 0 || nx >= w || sProf[nx] <= lowThr) break;
+        x = nx;
+      }
+      return x;
+    };
+    let cc = [];
+    if (cb.length){
+      const bw2 = cb.map(([s2, e2]) => e2 - s2).sort((a, b) => a - b);
+      const lim = Math.max(mg, Math.round(bw2[bw2.length >> 1] * 0.35));
+      cc = cb.map(([s2, e2], i) => [
+        i === 0             ? grow(s2, -1, lim)     : valley(cb[i-1][1], s2),
+        i === cb.length - 1 ? grow(e2 - 1, 1, lim) + 1 : valley(e2, cb[i+1][0]),
+      ]);
+    }
+    let rowBoxes = [];
+    cc.forEach(([cx0, cx1]) => {
+      // ôm sát theo hình phím, giới hạn trong ô
+      let x0 = cx1, x1 = cx0, y0b = cy1, y1b = cy0;
+      for (let y = cy0; y < cy1; y++){
+        const o = y * w;
+        for (let x = cx0; x < cx1; x++){
+          if (sil[o + x]){
+            if (x < x0) x0 = x; if (x > x1) x1 = x;
+            if (y < y0b) y0b = y; if (y > y1b) y1b = y;
+          }
+        }
+      }
+      /* Hộp thô là bao lồi của MỌI pixel biên dạng trong ô, nên bóng đổ mềm và
+         vệt nhiễu sát mép vẫn kéo nó phình ra vài pixel — thấy rõ nhất ở hộp
+         "M" cao hơn hẳn các phím cùng hàng. Gọt mép theo ĐỘ PHỦ: cột (hàng)
+         cắt qua thân phím thì phủ gần trọn chiều cao (chiều rộng) hộp, còn cột
+         chỉ dính bóng hoặc nhiễu thì phủ vài phần trăm. Ngưỡng 12% cắt sạch
+         phần thừa mà đầu bo tròn của phím chỉ hụt chưa tới 1px: ở đó độ phủ
+         giảm theo căn bậc hai nên tụt xuống 12% chỉ trong khoảng 1% bán kính. */
+      if (x1 >= x0 && y1b >= y0b){
+        const colOf = (x, a, b2) => { let c = 0;
+          for (let y = a; y <= b2; y++) if (sil[y*w + x]) c++; return c; };
+        const rowOf = (y, a, b2) => { let c = 0; const o = y*w;
+          for (let x = a; x <= b2; x++) if (sil[o + x]) c++; return c; };
+        let cmax = 0;
+        for (let x = x0; x <= x1; x++) cmax = Math.max(cmax, colOf(x, y0b, y1b));
+        const ct = cmax * 0.12;
+        while (x0 < x1 && colOf(x0, y0b, y1b) < ct) x0++;
+        while (x1 > x0 && colOf(x1, y0b, y1b) < ct) x1--;
+        let rmax = 0;
+        for (let y = y0b; y <= y1b; y++) rmax = Math.max(rmax, rowOf(y, x0, x1));
+        const rt = rmax * 0.12;
+        while (y0b < y1b && rowOf(y0b, x0, x1) < rt) y0b++;
+        while (y1b > y0b && rowOf(y1b, x0, x1) < rt) y1b--;
+      }
+      const bw = x1 - x0 + 1, bh = y1b - y0b + 1;
+      if (bw >= minSide && bh >= minSide)
+        rowBoxes.push({ x:x0 + (ctx.ox||0), y:y0b + (ctx.oy||0),
+                        w:bw, h:bh, row:ri, name:'key' });
+    });
+    /* Viền bo của thân bàn phím tạo ra những hộp rất hẹp ở hai đầu hàng.
+       Bàn phím thật không có phím nào hẹp bằng nửa phím thường, nên bỏ hộp
+       nào hẹp dưới 45% trung vị của chính hàng đó. */
+    if (rowBoxes.length > 2){
+      const ws = rowBoxes.map(b => b.w).sort((a, b) => a - b);
+      const medW = ws[ws.length >> 1];
+      rowBoxes = rowBoxes.filter(b => b.w >= medW * 0.45);
+    }
+    boxes.push(...rowBoxes);
+  });
+
+  SIL = { m:sil, w, h, ox:ctx.ox||0, oy:ctx.oy||0 };
+  return boxes;
+}
+
+/* Mặt nạ xem trước = hợp của mặt nạ CUỐI CÙNG từng phím (sau lấp dải, co viền
+   và làm mượt), chứ không phải mặt nạ thô. Nhìn thấy sao thì cắt ra đúng vậy. */
+function refreshMaskPreview(){
+  if (!keys.length || !SIL){ maskPreview = null; return; }
+  const w = W(), h = H(), m = new Uint8Array(w * h);
+  keys.forEach(k => {
+    const a = maskAlpha(k);
+    for (let y = 0; y < k.h; y++){
+      const sy = k.y + y; if (sy < 0 || sy >= h) continue;
+      for (let x = 0; x < k.w; x++){
+        const sx = k.x + x; if (sx < 0 || sx >= w) continue;
+        if (a[y*k.w + x] > 0.35) m[sy*w + sx] = 1;
+      }
+    }
+  });
+  maskPreview = { m, w, h, ox:0, oy:0 };
+}
+
+/* Chấm điểm để tự chọn ngưỡng.
+   Chỉ đếm số hộp là sai: ngưỡng quá cao làm thân phím trắng vỡ thành nhiều
+   lát ngang, càng vỡ càng "nhiều hộp". Dấu hiệu nhận ra vỡ là các hộp có
+   chiều cao lệch hẳn so với trung vị chung — phím thật trên cùng một bàn
+   phím thì cao xấp xỉ nhau. Ngưỡng quá thấp thì ngược lại: cả hàng dính
+   thành một khối duy nhất. */
+function score(boxes){
+  if (boxes.length < 4) return -1;
+  const med = a => { const s = [...a].sort((x,y) => x-y); return s[s.length>>1]; };
+  const medH = med(boxes.map(b => b.h));
+  let good = 0, bad = 0;
+  boxes.forEach(b => (b.h > medH*0.6 && b.h < medH*1.7) ? good++ : bad++);
+  const rows = [];
+  boxes.forEach(b => (rows[b.row] ||= []).push(b));
+  const singles = rows.filter(r => r && r.length === 1).length;
+  return good - 2*bad - 2*singles;
+}
+
+/* Tự chọn ngưỡng bằng tính ổn định.
+   Điểm số đơn lẻ dễ bị lừa: ngưỡng quá cao làm phím trắng vỡ vụn nhưng các
+   mảnh vẫn "đều nhau" nên vẫn được điểm cao. Ngược lại, cấu trúc ĐÚNG thì
+   lặp lại y hệt trên cả một dải ngưỡng rộng, còn mỗi kiểu vỡ chỉ xuất hiện ở
+   đúng một hai ngưỡng. Nên: quét cả lưới tham số, nhóm theo "chữ ký" (số phím
+   mỗi hàng), lấy chữ ký xuất hiện nhiều lần nhất — điểm số chỉ dùng để phân
+   định khi hoà. */
+const UPS = [3, 5, 8, 12, 17, 22];
+const DNS = [60, 90, 130, 180, 240];
+// tỉ lệ ngưỡng tách hàng: 0 = ngưỡng tuyệt đối (ảnh sạch), càng cao càng
+// chịu được ảnh nhiễu / đế bàn phím loang sáng
+const RFRACS = [0, 0.2, 0.4];
+
+const signature = boxes => {
+  const rows = [];
+  boxes.forEach(b => (rows[b.row] ||= []).push(b));
+  return rows.filter(Boolean).map(r => r.length).join('-');
+};
+
+/* Quét trên bản ảnh thu nhỏ cho nhanh (ảnh 2048px sẽ chậm nếu quét full-res),
+   thử lần lượt từng ứng viên màu nền × từng cặp ngưỡng. */
+/* Tự kiểm màu nền: nếu ứng viên đúng là màu nền thật thì những pixel KHÔNG
+   nằm trong hộp phím nào phải chính là màu đó. Ứng viên sai (màu khung, màu
+   mặt phím) sẽ lệch hẳn — đây là thứ phân định được khi hai ứng viên cùng cho
+   ra cấu trúc hàng đẹp như nhau. */
+function bgMismatch(ctx, boxes, c){
+  const { rgb, w, h } = ctx;
+  const inBox = new Uint8Array(w*h);
+  boxes.forEach(b => {
+    const x0 = b.x - (ctx.ox||0), y0 = b.y - (ctx.oy||0);
+    for (let y = Math.max(0,y0); y < Math.min(h, y0+b.h); y++)
+      inBox.fill(1, y*w + Math.max(0,x0), y*w + Math.min(w, x0+b.w));
+  });
+  const rr = [], gg = [], bb = [];
+  for (let p = 0; p < w*h; p += 4)
+    if (!inBox[p]){ rr.push(rgb[p*4]); gg.push(rgb[p*4+1]); bb.push(rgb[p*4+2]); }
+  if (rr.length < 50) return 999;
+  const med = a => { a.sort((x,y) => x-y); return a[a.length>>1]; };
+  return (Math.abs(med(rr)-c[0]) + Math.abs(med(gg)-c[1]) + Math.abs(med(bb)-c[2])) / 3;
+}
+
+const parseRowSpec = () => {
+  const v = ($('rowSpec').value.match(/\d+/g) || []).map(Number).filter(n => n > 0);
+  return v.length >= 2 ? v.join('-') : null;
+};
+
+function autoDetect(tLow, minSide){
+  const want = parseRowSpec();
+  const ctx = SMALL_R, k = ctx.step || 1;
+  const ms = Math.max(4, Math.round(minSide / k));
+  // ước lượng màu nền phải làm trên ảnh CHƯA cắt — chỉ ở đó "vành ngoài" mới
+  // có nghĩa; còn dò phím thì làm trên ảnh đã bỏ khung
+  const cands = manualBg ? [{ c:manualBg, label:'chọn tay' }] : bgCandidates(SMALL);
+  let best = null;
+
+  for (const cand of cands){
+    const bgl = lumOf(cand.c);
+    const groups = new Map();
+    for (const up of UPS)
+      for (const dn of DNS)
+        for (const rf of RFRACS)
+         for (const sp of [false, true]){
+          const boxes = detect(ctx, bgl, cand.c, up, dn, tLow, ms, rf, sp);
+          if (boxes.length < 4) continue;
+          const sc = score(boxes);
+          if (sc <= 0) continue;
+          const sig = signature(boxes);
+          const g = groups.get(sig) || [];
+          g.push({ up, dn, rf, sp, sc });
+          groups.set(sig, g);
+        }
+    /* Trong CÙNG một ứng viên màu nền: chọn theo tính ổn định (chữ ký lặp lại
+       nhiều lần nhất), điểm số chỉ phân định khi hoà — đúng như lý lẽ ở trên.
+       Xếp theo điểm số là sai: ngưỡng `dn` quá cao làm mặt phím màu tối (xanh
+       lá, đỏ mận trên nền xám) rớt khỏi mặt nạ chặt, chỉ còn hai vệt viền tối
+       ở hai mép phím — cấu trúc hàng vẫn "đẹp" nên vẫn được điểm nhỉnh hơn,
+       trong khi hộp thì chỉ ôm được một dải giữa thân phím. Cấu trúc đúng thì
+       ngược lại: lặp lại trên cả một dải ngưỡng rộng.
+       Giữa các ứng viên màu nền thì vẫn so bằng điểm số, vì bgMismatch mới là
+       thứ phân định được nền thật với nền giả. */
+    const list = [];
+    for (const [sig, g] of groups){
+      if (want && sig !== want) continue;      // đã biết cấu trúc thì chỉ nhận đúng nó
+      const top = g.reduce((a, b) => b.sc > a.sc ? b : a);
+      const boxes = detect(ctx, bgl, cand.c, top.up, top.dn, tLow, ms, top.rf, top.sp);
+      const penalty = bgMismatch(ctx, boxes, cand.c);
+      list.push({ freq:g.length, bg:cand, ...top, raw:top.sc, sc: top.sc - penalty, penalty });
+    }
+    if (list.length){
+      /* Tính ổn định chỉ được quyền phân định giữa những cấu trúc NGANG TÀI
+         NGANG SỨC. Cấu trúc suy biến (cả hàng dính thành một hộp) cũng rất
+         "ổn định" — nó lặp lại ở mọi ngưỡng — nên nếu để tần suất quyết định
+         tuyệt đối thì nó thắng. Ngược lại, để điểm số quyết định tuyệt đối
+         thì thua ở ca ngưỡng `dn` quá cao: mặt phím màu tối rớt khỏi mặt nạ
+         chặt, chỉ còn hai vệt viền ở mép, cấu trúc hàng vẫn đẹp nên điểm vẫn
+         nhỉnh hơn nửa điểm, mà hộp thì chỉ ôm được dải giữa thân phím.
+         Nên: lọc lấy nhóm điểm cao xấp xỉ nhau, rồi trong đó chọn cái ổn
+         định nhất. */
+      const topSc = Math.max(...list.map(c => c.sc));
+      const margin = Math.max(3, Math.abs(topSc) * 0.12);
+      const bestHere = list.filter(c => c.sc >= topSc - margin)
+        .reduce((a, b) => (b.freq > a.freq || (b.freq === a.freq && b.sc > a.sc)) ? b : a);
+      if (!best || bestHere.sc > best.sc) best = bestHere;
+    }
+  }
+  return best;
+}
+
+$('btnDetect').onclick = () => {
+  if (!img) return;
+  setStatus('Đang phân tích…');
+  setTimeout(() => {
+    const tLow = +$('loose').value, minSide = +$('minSide').value;
+    let best = null, bestP = null, bestRF = 0, bestSP = false, matchFailed = false;
+
+    if ($('auto').checked){
+      let r = autoDetect(tLow, minSide);
+      if (!r && parseRowSpec()){
+        matchFailed = true;
+        $('rowSpec').value = '';           // không tổ hợp nào khớp → quay về tự đoán
+        r = autoDetect(tLow, minSide);
+      }
+      if (r){
+        setBg(r.bg.c);
+        bgLabel = r.bg.label;
+        bestP = [r.up, r.dn]; bestRF = r.rf; bestSP = r.sp;
+        $('up').value = r.up; $('upV').textContent = r.up;
+        $('dn').value = r.dn; $('dnV').textContent = r.dn;
+      } else bestP = [+$('up').value, +$('dn').value];
+    } else {
+      if (manualBg) setBg(manualBg);
+      bestP = [+$('up').value, +$('dn').value];
+    }
+    // chạy lại ở độ phân giải đầy đủ với tham số đã chọn
+    best = detect(IMG_R, BGL, BGC, bestP[0], bestP[1], tLow, minSide, bestRF, bestSP);
+
+    keys = best || [];
+    assignNames();
+    selected = -1;
+    refreshMaskPreview();
+    renderList(); drawOverlay();
+    const rows = new Set(keys.map(k => k.row)).size;
+    setStatus(keys.length
+      ? (matchFailed ? '⚠ Không tổ hợp nào ra đúng cấu trúc bạn nhập — đây là kết quả tự đoán: ' : '') +
+        `${keys.length} phím / ${rows} hàng · nền ${bgLabel} · ngưỡng +${bestP[0]}/−${bestP[1]}`
+      : 'Không tìm thấy phím — thử “Hút màu nền” rồi bấm dò lại.',
+      keys.length ? 'ok' : 'err');
+  }, 20);
+};
+
+['up','dn','loose','minSide','erode','feather'].forEach(id =>
+  $(id).oninput = e => $(id + 'V').textContent = e.target.value);
+$('showMask').onchange = () => { if ($('showMask').checked) refreshMaskPreview(); drawOverlay(); };
+['erode','feather','loose'].forEach(id => $(id).addEventListener('change', () => {
+  if ($('showMask').checked){ refreshMaskPreview(); drawOverlay(); }
+}));
+$('auto').onchange = e =>
+  document.querySelectorAll('.man').forEach(n => n.style.opacity = e.target.checked ? .45 : 1);
+$('auto').onchange({ target: $('auto') });
+
+/* ═══════════════════ sắp hàng & đặt tên ══════════════════════ */
+function sortIntoRows(list){
+  if (!list.length) return [];
+  const med = a => { const s = [...a].sort((x,y) => x-y); return s[s.length>>1]; };
+  const mh = med(list.map(b => b.h));
+  const sorted = [...list].sort((a,b) => (a.y + a.h/2) - (b.y + b.h/2));
+  const rows = []; let cur = [sorted[0]];
+  for (let i = 1; i < sorted.length; i++){
+    const prev = cur[cur.length-1];
+    if (Math.abs((sorted[i].y + sorted[i].h/2) - (prev.y + prev.h/2)) < mh * 0.55) cur.push(sorted[i]);
+    else { rows.push(cur); cur = [sorted[i]]; }
+  }
+  rows.push(cur);
+  const flat = [];
+  rows.forEach((r, ri) => r.sort((a,b) => a.x - b.x).forEach(b => { b.row = ri; flat.push(b); }));
+  return flat;
+}
+
+const LET_TOP  = ['q','w','e','r','t','y','u','i','o','p'];
+const LET_HOME = ['a','s','d','f','g','h','j','k','l'];
+const LET_BOT  = ['z','x','c','v','b','n','m'];
+const DIGITS   = ['1','2','3','4','5','6','7','8','9','0'];
+
+$('btnRename').onclick = () => { assignNames(); renderList(); drawOverlay(); };
+$('layout').onchange   = () => { assignNames(); renderList(); drawOverlay(); };
+
+function assignNames(){
+  if (!keys.length) return;
+  if ($('layout').value === 'none'){
+    keys.forEach((k,i) => k.name = 'key_' + (i+1));
+    return dedupeNames();
+  }
+  const rows = [];
+  keys.forEach(k => (rows[k.row] ||= []).push(k));
+  const ws = keys.map(k => k.w).sort((a,b) => a-b);
+  const medW = ws[ws.length >> 1];
+
+  // neo vào hàng có phím rộng bất thường = hàng Space
+  let spaceRow = -1;
+  rows.forEach((r,i) => { if (r && r.some(k => k.w > medW * 2.2)) spaceRow = i; });
+  if (spaceRow < 0) spaceRow = rows.length - 1;
+
+  rows.forEach((r, i) => {
+    if (!r) return;
+    const off = spaceRow - i;
+    const names =
+      off === 0 ? nameSpaceRow(r) :
+      off === 1 ? nameBottomRow(r, medW) :
+      off === 2 ? nameHomeRow(r, medW) :
+      off === 3 ? nameTopRow(r, medW) :
+      off === 4 ? nameNumberRow(r, medW) :
+                  r.map((_, j) => `special_${j+1}`);
+    r.forEach((k, j) => k.name = names[j] || `key_r${i+1}_${j+1}`);
+  });
+  dedupeNames();
+}
+
+function nameSpaceRow(r){
+  let wi = 0; r.forEach((k,i) => { if (k.w > r[wi].w) wi = i; });
+  const L = ['ctrl','fn','alt','cmd'];
+  const R = { 1:['enter'], 2:['fn_right','enter'], 3:['alt_right','fn_right','enter'],
+              4:['alt_right','cmd_right','fn_right','enter'] };
+  const nR = r.length - wi - 1;
+  const out = [];
+  for (let i = 0; i < wi; i++) out.push(L[i] || `mod_left_${i+1}`);
+  out.push('space');
+  const rn = R[nR] || [];
+  for (let i = 0; i < nR; i++) out.push(rn[i] || `mod_right_${i+1}`);
+  return out;
+}
+/* Đặt tên căn theo SỐ PHÍM trong hàng, chỉ dùng bề rộng để phân định khi số
+   phím còn mơ hồ. Trước đây căn theo bề rộng trước: hàng ASDF chín phím mà
+   phím A hơi rộng hơn vì hộp liếm phải mép bàn phím là lập tức bị gọi thành
+   caps_lock, kéo lệch tên cả hàng. */
+const wideFirst = (r, medW) => r[0].w > medW * 1.35;
+const wideLast  = (r, medW) => r.length > 1 && r[r.length-1].w > medW * 1.35;
+
+function nameBottomRow(r, medW){
+  const n = r.length;
+  const P = ['comma','period','slash'];
+  if (n === 7)  return [...LET_BOT];
+  if (n === 8)  return wideFirst(r, medW) ? ['shift', ...LET_BOT] : [...LET_BOT, 'comma'];
+  if (n === 9)  return ['shift', ...LET_BOT, 'backspace'];
+  if (n === 10) return [...LET_BOT, ...P];
+  if (n === 11) return ['shift', ...LET_BOT, ...P];
+  if (n === 12) return ['shift', ...LET_BOT, ...P, 'shift_right'];
+  return [...LET_BOT, ...P].slice(0, n);
+}
+
+function nameHomeRow(r, medW){
+  const n = r.length;
+  const H = LET_HOME;                       // a…l
+  if (n === 9)  return [...H];
+  if (n === 10) return wideFirst(r, medW) ? ['caps_lock', ...H] : [...H, 'semicolon'];
+  if (n === 11) return [...H, 'semicolon', 'quote'];
+  if (n === 12) return wideFirst(r, medW)
+    ? ['caps_lock', ...H, 'semicolon', 'quote'] : [...H, 'semicolon', 'quote', 'enter'];
+  if (n === 13) return ['caps_lock', ...H, 'semicolon', 'quote', 'enter'];
+  return [...H, 'semicolon', 'quote'].slice(0, n);
+}
+
+function nameTopRow(r, medW){
+  const n = r.length;
+  const T = LET_TOP;                        // q…p
+  if (n === 10) return [...T];
+  if (n === 11) return wideFirst(r, medW) ? ['tab', ...T] : [...T, 'bracket_left'];
+  if (n === 12) return [...T, 'bracket_left', 'bracket_right'];
+  if (n === 13) return wideFirst(r, medW)
+    ? ['tab', ...T, 'bracket_left', 'bracket_right'] : [...T, 'bracket_left', 'bracket_right', 'backslash'];
+  if (n === 14) return ['tab', ...T, 'bracket_left', 'bracket_right', 'backslash'];
+  return [...T, 'bracket_left', 'bracket_right', 'backslash'].slice(0, n);
+}
+
+function nameNumberRow(r, medW){
+  const n = r.length;
+  const D = DIGITS;                         // 1…0
+  if (n === 10) return [...D];
+  if (n === 11) return wideLast(r, medW) ? [...D, 'backspace'] : ['grave', ...D];
+  if (n === 12) return wideFirst(r, medW) ? ['grave', ...D, 'minus'] : [...D, 'minus', 'equal'];
+  if (n === 13) return ['grave', ...D, 'minus', 'equal'];
+  if (n === 14) return ['grave', ...D, 'minus', 'equal', 'backspace'];
+  return ['grave', ...D, 'minus', 'equal'].slice(0, n);
+}
+
+const slug = s => (s || 'key').toString().trim().toLowerCase()
+  .replace(/[^a-z0-9_\-]+/g, '_').replace(/^_+|_+$/g, '') || 'key';
+function dedupeNames(){
+  const seen = new Map();
+  keys.forEach(k => {
+    const base = slug(k.name);
+    if (!seen.has(base)){ seen.set(base, 1); k.name = base; }
+    else { const n = seen.get(base) + 1; seen.set(base, n); k.name = `${base}_${n}`; }
+  });
+}
+
+/* ═══════════════════════ vẽ overlay ══════════════════════════ */
+function drawOverlay(){
+  octx.clearRect(0, 0, ovCv.width, ovCv.height);
+  if ($('showMask').checked && maskPreview){
+    const { m, w, h, ox, oy } = maskPreview;
+    const id = octx.createImageData(w, h);
+    for (let p = 0; p < w*h; p++){
+      if (m[p]){
+        id.data[p*4] = 255; id.data[p*4+1] = 0; id.data[p*4+2] = 200; id.data[p*4+3] = 90;
+      }
+    }
+    octx.putImageData(id, ox, oy);
+  }
+  const scale = W() / (srcCv.clientWidth || W());
+  const lw = Math.max(1.5, 2 * scale), fs = Math.max(11, 13 * scale);
+  keys.forEach((k, i) => {
+    const sel = i === selected || marked.has(i);
+    octx.lineWidth = sel ? lw * 1.8 : lw;
+    octx.strokeStyle = sel ? '#5eead4' : 'rgba(139,124,246,.95)';
+    octx.strokeRect(k.x, k.y, k.w, k.h);
+    if (sel){ octx.fillStyle = 'rgba(94,234,212,.16)'; octx.fillRect(k.x, k.y, k.w, k.h); }
+    octx.font = `600 ${fs}px -apple-system, sans-serif`;
+    const label = k.name || '', tw = octx.measureText(label).width;
+    octx.fillStyle = sel ? '#5eead4' : 'rgba(139,124,246,.95)';
+    octx.fillRect(k.x, k.y - fs - 5, tw + 8, fs + 5);
+    octx.fillStyle = '#11111a';
+    octx.fillText(label, k.x + 4, k.y - 5);
+  });
+}
+
+/* ═════════════════ chọn / thêm / xoá thủ công ════════════════ */
+let dragging = null;
+function toImg(e){
+  const r = ovCv.getBoundingClientRect();
+  return { x: (e.clientX - r.left) * (W() / r.width),
+           y: (e.clientY - r.top)  * (H() / r.height) };
+}
+$('btnPickBg').onclick = () => {
+  picking = !picking;
+  ovCv.style.cursor = picking ? 'cell' : 'crosshair';
+  $('btnPickBg').textContent = picking ? 'Bấm vào vùng nền trên ảnh…' : 'Hút màu nền';
+};
+
+ovCv.addEventListener('mousedown', e => {
+  const p = toImg(e);
+  if (picking){
+    const i = ((p.y|0) * W() + (p.x|0)) * 4;
+    manualBg = [RGB[i], RGB[i+1], RGB[i+2]];
+    setBg(manualBg); bgLabel = 'chọn tay';
+    picking = false; ovCv.style.cursor = 'crosshair';
+    $('btnPickBg').textContent = 'Hút màu nền';
+    setStatus(`Đã lấy nền rgb(${manualBg.join(',')}) — bấm “Dò phím tự động”.`);
+    return;
+  }
+  const hit = keys.findIndex(k => p.x>=k.x && p.x<=k.x+k.w && p.y>=k.y && p.y<=k.y+k.h);
+  if (hit >= 0){
+    if (e.shiftKey){
+      marked.has(hit) ? marked.delete(hit) : marked.add(hit);
+      selected = hit; syncEditButtons(); drawOverlay(); return;
+    }
+    marked = new Set([hit]);
+    return select(hit);
+  }
+  dragging = { x0:p.x, y0:p.y };
+});
+ovCv.addEventListener('mousemove', e => {
+  if (!dragging) return;
+  const p = toImg(e);
+  drawOverlay();
+  octx.setLineDash([6,4]); octx.strokeStyle = '#5eead4'; octx.lineWidth = 2;
+  octx.strokeRect(Math.min(dragging.x0,p.x), Math.min(dragging.y0,p.y),
+                  Math.abs(p.x-dragging.x0), Math.abs(p.y-dragging.y0));
+  octx.setLineDash([]);
+});
+addEventListener('mouseup', e => {
+  if (!dragging) return;
+  const p = toImg(e), d = dragging; dragging = null;
+  const x = Math.round(Math.min(d.x0, p.x)), y = Math.round(Math.min(d.y0, p.y));
+  const w = Math.round(Math.abs(p.x - d.x0)), h = Math.round(Math.abs(p.y - d.y0));
+  if (w > 6 && h > 6){
+    keys.push({ x, y, w, h, name:'key', row:999 });
+    keys = sortIntoRows(keys); dedupeNames();
+    selected = keys.findIndex(k => k.x === x && k.y === y);
+    renderList();
+  }
+  drawOverlay();
+});
+addEventListener('keydown', e => {
+  if ((e.key === 'Delete' || e.key === 'Backspace') && selected >= 0 &&
+      document.activeElement.tagName !== 'INPUT'){ e.preventDefault(); removeKey(selected); }
+});
+function syncEditButtons(){
+  $('btnMerge').disabled = marked.size < 2;
+  $('btnSplit').disabled = selected < 0;
+}
+function select(i){
+  selected = i; marked = new Set([i]); syncEditButtons(); drawOverlay();
+  document.querySelectorAll('.keyrow').forEach((el,j) => el.classList.toggle('sel', j===i));
+  document.querySelectorAll('.keyrow')[i]?.scrollIntoView({ block:'nearest' });
+}
+function removeKey(i){
+  keys.splice(i,1); selected = -1; marked.clear(); syncEditButtons();
+  if ($('showMask').checked) refreshMaskPreview();
+  renderList(); drawOverlay();
+}
+
+$('btnMerge').onclick = () => {
+  const sel = [...marked].sort((a,b) => a-b);
+  if (sel.length < 2) return;
+  const ks = sel.map(i => keys[i]);
+  const x = Math.min(...ks.map(k => k.x)), y = Math.min(...ks.map(k => k.y));
+  const x2 = Math.max(...ks.map(k => k.x + k.w)), y2 = Math.max(...ks.map(k => k.y + k.h));
+  const name = ks[0].name;
+  for (let i = sel.length - 1; i >= 0; i--) keys.splice(sel[i], 1);
+  keys.push({ x, y, w:x2-x, h:y2-y, name, row:999 });
+  keys = sortIntoRows(keys); dedupeNames();
+  selected = keys.findIndex(k => k.x === x && k.y === y);
+  marked = new Set([selected]);
+  syncEditButtons(); refreshIfMask(); renderList(); drawOverlay();
+};
+
+$('btnSplit').onclick = () => {
+  if (selected < 0) return;
+  const n = parseInt(prompt('Chia phím này thành mấy phím?', '3'), 10);
+  if (!(n > 1)) return;
+  const k = keys[selected];
+  const step = k.w / n;
+  const parts = [];
+  for (let i = 0; i < n; i++)
+    parts.push({ x: Math.round(k.x + i*step), y: k.y,
+                 w: Math.round(step), h: k.h, name: k.name, row: 999 });
+  keys.splice(selected, 1, ...parts);
+  keys = sortIntoRows(keys); dedupeNames();
+  selected = -1; marked.clear();
+  syncEditButtons(); refreshIfMask(); renderList(); drawOverlay();
+};
+
+const refreshIfMask = () => { if ($('showMask').checked) refreshMaskPreview(); };
+
+/* ═══════════════════════ danh sách phím ══════════════════════ */
+function renderList(){
+  const list = $('list'); list.innerHTML = '';
+  $('listHead').textContent = keys.length ? `${keys.length} phím` : 'Chưa có phím nào';
+  $('btnZip').disabled = $('btnSprite').disabled = !keys.length;
+  if (keys.length) $('listSec').open = true;
+
+  let lastRow = null;
+  keys.forEach((k, i) => {
+    if (k.row !== lastRow){
+      lastRow = k.row;
+      const sep = document.createElement('div');
+      sep.className = 'rowsep'; sep.textContent = `Hàng ${k.row + 1}`;
+      list.appendChild(sep);
+    }
+    const el = document.createElement('div');
+    el.className = 'keyrow' + (i === selected ? ' sel' : '');
+    el.onclick = ev => { if (!['INPUT','BUTTON'].includes(ev.target.tagName)) select(i); };
+
+    const idx = document.createElement('span');
+    idx.className = 'idx'; idx.textContent = i + 1;
+    const inp = document.createElement('input');
+    inp.type = 'text'; inp.value = k.name || '';
+    inp.onfocus = () => select(i);
+    inp.onchange = () => { k.name = slug(inp.value); inp.value = k.name; drawOverlay(); };
+    const dim = document.createElement('span');
+    dim.className = 'dim'; dim.textContent = `${k.w}×${k.h}`;
+    const dl = document.createElement('button');
+    dl.textContent = 'PNG';
+    dl.onclick = () => downloadCanvas(renderKey(k), (k.name || 'key') + '.png');
+    const rm = document.createElement('button');
+    rm.textContent = '✕';
+    rm.onclick = () => removeKey(i);
+
+    el.append(idx, inp, dim, dl, rm);
+    list.appendChild(el);
+  });
+}
+
+/* ═══════════════════════ cắt & xuất file ═════════════════════ */
+function roundRectPath(ctx, x, y, w, h, r){
+  r = Math.min(r, w/2, h/2);
+  ctx.beginPath();
+  ctx.moveTo(x+r, y);
+  ctx.arcTo(x+w, y,   x+w, y+h, r);
+  ctx.arcTo(x+w, y+h, x,   y+h, r);
+  ctx.arcTo(x,   y+h, x,   y,   r);
+  ctx.arcTo(x,   y,   x+w, y,   r);
+  ctx.closePath();
+}
+
+/* ── Alpha theo hình phím ────────────────────────────────────────────────
+   Vành pixel ngoài cùng của phím là màu phím TRỘN với màu nền. Nếu chỉ cắt
+   nhị phân thì vành đó ở lại và hiện ra thành viền sáng ám màu nền, lại còn
+   răng cưa. Quy trình ba bước:
+     1. co viền  — ăn bớt vành lẫn màu nền
+     2. làm mượt — box blur hai lượt cho alpha chuyển mềm, hết răng cưa
+     3. khử ám nền — với pixel bán trong suốt, giải ngược phép trộn
+        obs = a·F + (1−a)·BG  ⇒  F = BG + (obs − BG)/a
+        để lấy lại đúng màu phím thay vì màu đã pha nền.                    */
+
+function boxBlur(src, w, h, r){
+  if (r <= 0) return src;
+  const tmp = new Float32Array(w*h), out = new Float32Array(w*h);
+  for (let y = 0; y < h; y++){          // ngang
+    let sum = 0;
+    for (let x = -r; x <= r; x++) sum += src[y*w + Math.min(w-1, Math.max(0, x))];
+    for (let x = 0; x < w; x++){
+      tmp[y*w + x] = sum / (2*r + 1);
+      sum += src[y*w + Math.min(w-1, x + r + 1)] - src[y*w + Math.max(0, x - r)];
+    }
+  }
+  for (let x = 0; x < w; x++){          // dọc
+    let sum = 0;
+    for (let y = -r; y <= r; y++) sum += tmp[Math.min(h-1, Math.max(0, y))*w + x];
+    for (let y = 0; y < h; y++){
+      out[y*w + x] = sum / (2*r + 1);
+      sum += tmp[Math.min(h-1, y + r + 1)*w + x] - tmp[Math.max(0, y - r)*w + x];
+    }
+  }
+  return out;
+}
+
+/* Lấp lỗ bằng BAO LỒI.
+   Ý "quét từ ngoài vào trong, gặp màu khác nền thì bắt đầu đánh dấu" nếu chỉ
+   làm theo hàng và cột thì vẫn hụt: mảng trùng màu nền nằm ở GÓC hay ăn thông
+   ra mép phím sẽ không có pixel phím nào chặn ở cả hai đầu. Bao lồi là chính ý
+   đó nhưng quét theo MỌI hướng. Keycap là hình lồi (chữ nhật bo góc), nên bao
+   lồi của nó đúng bằng chính nó — lấp sạch lỗ mà không phá góc bo. */
+function convexFill(comp, w, h){
+  const pts = [];
+  for (let y = 0; y < h; y++){
+    let a = -1, b = -1;
+    for (let x = 0; x < w; x++) if (comp[y*w + x]){ if (a < 0) a = x; b = x; }
+    if (a >= 0){ pts.push([a, y]); if (b !== a) pts.push([b, y]); }
+  }
+  if (pts.length < 3) return comp;
+  pts.sort((p, q) => p[0] - q[0] || p[1] - q[1]);
+  const cross = (o, a, b) => (a[0]-o[0])*(b[1]-o[1]) - (a[1]-o[1])*(b[0]-o[0]);
+  const lower = [], upper = [];
+  for (const p of pts){
+    while (lower.length >= 2 && cross(lower[lower.length-2], lower[lower.length-1], p) <= 0) lower.pop();
+    lower.push(p);
+  }
+  for (let i = pts.length - 1; i >= 0; i--){
+    const p = pts[i];
+    while (upper.length >= 2 && cross(upper[upper.length-2], upper[upper.length-1], p) <= 0) upper.pop();
+    upper.push(p);
+  }
+  const hull = lower.slice(0, -1).concat(upper.slice(0, -1));
+  const out = new Uint8Array(w*h);
+  for (let y = 0; y < h; y++){
+    let lo = Infinity, hi = -Infinity;
+    for (let i = 0; i < hull.length; i++){
+      const [x1, y1] = hull[i], [x2, y2] = hull[(i+1) % hull.length];
+      if ((y1 <= y && y2 > y) || (y2 <= y && y1 > y)){
+        const x = x1 + (y - y1) * (x2 - x1) / (y2 - y1);
+        if (x < lo) lo = x;
+        if (x > hi) hi = x;
+      }
+    }
+    if (lo <= hi)
+      out.fill(1, y*w + Math.max(0, Math.round(lo)), y*w + Math.min(w, Math.round(hi) + 1));
+  }
+  return out;
+}
+
+function maskAlpha(k){
+  const w = k.w, h = k.h, n = w*h, IW = W(), IH = H();
+  const erode = +$('erode').value;
+  const feather = +$('feather').value;
+
+  // dùng lại đúng mặt nạ hình phím đã dựng lúc dò, để cái nhìn thấy trong
+  // "Xem mặt nạ" chính là cái được cắt ra
+  const solid = new Uint8Array(n);
+  if (SIL){
+    for (let y = 0; y < h; y++){
+      const sy = k.y + y - SIL.oy; if (sy < 0 || sy >= SIL.h) continue;
+      for (let x = 0; x < w; x++){
+        const sx = k.x + x - SIL.ox; if (sx < 0 || sx >= SIL.w) continue;
+        if (SIL.m[sy*SIL.w + sx]) solid[y*w + x] = 1;
+      }
+    }
+  } else {
+    const tol = +$('loose').value;
+    for (let y = 0; y < h; y++){
+      const sy = k.y + y; if (sy < 0 || sy >= IH) continue;
+      for (let x = 0; x < w; x++){
+        const sx = k.x + x; if (sx < 0 || sx >= IW) continue;
+        if (Math.abs(LUM[sy*IW + sx] - BGL) > tol) solid[y*w + x] = 1;
+      }
+    }
+  }
+
+  // Chỉ giữ mảng liên thông lớn nhất — hộp cắt thường liếm phải mẩu bóng của
+  // phím kề bên ở góc, những mẩu đó phải bị loại chứ không được để lại.
+  const comp = new Uint8Array(n);
+  {
+    const label = new Int32Array(n).fill(-1);
+    let bestId = -1, bestSize = 0, id = 0;
+    const q = new Int32Array(n);
+    for (let s = 0; s < n; s++){
+      if (!solid[s] || label[s] >= 0) continue;
+      let head = 0, tail = 0; q[tail++] = s; label[s] = id;
+      while (head < tail){
+        const p = q[head++];
+        const x = p % w, y = (p - x) / w;
+        if (x > 0   && solid[p-1] && label[p-1] < 0){ label[p-1] = id; q[tail++] = p-1; }
+        if (x < w-1 && solid[p+1] && label[p+1] < 0){ label[p+1] = id; q[tail++] = p+1; }
+        if (y > 0   && solid[p-w] && label[p-w] < 0){ label[p-w] = id; q[tail++] = p-w; }
+        if (y < h-1 && solid[p+w] && label[p+w] < 0){ label[p+w] = id; q[tail++] = p+w; }
+      }
+      if (tail > bestSize){ bestSize = tail; bestId = id; }
+      id++;
+    }
+    for (let p = 0; p < n; p++) if (label[p] === bestId) comp[p] = 1;
+  }
+
+  /* Trước khi lấy bao lồi phải dọn vụn. Mép hộp hay liếm phải vài pixel của
+     phím kề bên hoặc của bóng hàng trên; bao lồi mà gặp mấy pixel đó thì bắc
+     cầu tới chúng và phình hẳn ra ngoài phím. Thân phím chiếm gần trọn chiều
+     ngang hộp, còn vụn thì chỉ lác đác — nên bỏ hẳn hàng/cột nào có quá ít
+     pixel so với hàng/cột dày nhất. */
+  const rowCnt = new Int32Array(h), colCnt = new Int32Array(w);
+  for (let y = 0; y < h; y++)
+    for (let x = 0; x < w; x++)
+      if (comp[y*w + x]){ rowCnt[y]++; colCnt[x]++; }
+  let rMax = 0, cMax = 0;
+  for (let y = 0; y < h; y++) if (rowCnt[y] > rMax) rMax = rowCnt[y];
+  for (let x = 0; x < w; x++) if (colCnt[x] > cMax) cMax = colCnt[x];
+  const clean = new Uint8Array(n);
+  for (let y = 0; y < h; y++){
+    if (rowCnt[y] <= rMax * 0.25) continue;
+    for (let x = 0; x < w; x++)
+      if (comp[y*w + x] && colCnt[x] > cMax * 0.25) clean[y*w + x] = 1;
+  }
+
+  // bao lồi của phần đã dọn chính là hình phím — xem chú thích ở convexFill
+  const hull = convexFill(clean, w, h);
+  const inside = new Float32Array(n);
+  for (let p = 0; p < n; p++) if (hull[p]) inside[p] = 1;
+
+  // 1. co viền
+  let a = inside;
+  for (let it = 0; it < erode; it++){
+    const t = new Float32Array(n);
+    for (let y = 0; y < h; y++)
+      for (let x = 0; x < w; x++){
+        const p = y*w + x;
+        let v = a[p];
+        if (x > 0)   v = Math.min(v, a[p-1]);
+        if (x < w-1) v = Math.min(v, a[p+1]);
+        if (y > 0)   v = Math.min(v, a[p-w]);
+        if (y < h-1) v = Math.min(v, a[p+w]);
+        t[p] = v;
+      }
+    a = t;
+  }
+
+  // 2. làm mượt (blur hai lượt ≈ gaussian)
+  if (feather > 0) a = boxBlur(boxBlur(a, w, h, feather), w, h, feather);
+  return a;
+}
+
+function renderKey(k){
+  const c = document.createElement('canvas');
+  c.width = Math.max(1, k.w); c.height = Math.max(1, k.h);
+  const ctx = c.getContext('2d');
+  const mode = $('alphaMode').value;
+
+  if (mode === 'round'){
+    roundRectPath(ctx, 0, 0, k.w, k.h, Math.min(k.w, k.h) * 0.16);
+    ctx.clip();
+  }
+  ctx.drawImage(srcCv, k.x, k.y, k.w, k.h, 0, 0, k.w, k.h);
+
+  if (mode === 'mask' && RGB){
+    const a = maskAlpha(k);
+    const id = ctx.getImageData(0, 0, k.w, k.h);
+    const dec = $('decon').checked;
+    for (let p = 0; p < k.w * k.h; p++){
+      const av = a[p];
+      const i = p*4;
+      // 3. khử ám nền cho dải bán trong suốt
+      if (dec && av > 0.02 && av < 0.98){
+        for (let c2 = 0; c2 < 3; c2++)
+          id.data[i+c2] = BGC[c2] + (id.data[i+c2] - BGC[c2]) / av;
+      }
+      id.data[i+3] = Math.round(av * 255);
+    }
+    ctx.putImageData(id, 0, 0);
+  }
+  return c;
+}
+
+const toBlob = c => new Promise(res => c.toBlob(res, 'image/png'));
+function downloadBlob(blob, name){
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob); a.download = name;
+  a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+}
+async function downloadCanvas(c, name){ downloadBlob(await toBlob(c), name); }
+
+$('btnZip').onclick = async () => {
+  setStatus('Đang tạo ZIP…');
+  const zip = new JSZip(), folder = zip.folder('keys');
+  const meta = { source:{ width:W(), height:H() }, background:$('alphaMode').value, keys:[] };
+  for (const k of keys){
+    folder.file(`${k.name}.png`, await toBlob(renderKey(k)));
+    meta.keys.push({ name:k.name, row:k.row, source:{ x:k.x, y:k.y, w:k.w, h:k.h } });
+  }
+  zip.file('metadata.json', JSON.stringify(meta, null, 2));
+  downloadBlob(await zip.generateAsync({ type:'blob' }), 'keyboard-keys.zip');
+  setStatus(`Đã xuất ${keys.length} phím vào ZIP.`, 'ok');
+};
+
+$('btnSprite').onclick = async () => {
+  setStatus('Đang dựng sprite sheet…');
+  const PAD = 6;
+  const rows = []; keys.forEach(k => (rows[k.row] ||= []).push(k));
+  const placed = []; let sheetW = 0, sheetH = PAD;
+  rows.filter(Boolean).forEach(r => {
+    let x = PAD, hMax = 0;
+    r.forEach(k => { placed.push({ k, sx:x, sy:sheetH }); x += k.w + PAD; hMax = Math.max(hMax, k.h); });
+    sheetW = Math.max(sheetW, x); sheetH += hMax + PAD;
+  });
+
+  const sheet = document.createElement('canvas');
+  sheet.width = sheetW; sheet.height = sheetH;
+  const ctx = sheet.getContext('2d');
+  const meta = { sprite:{ file:'sprite.png', width:sheetW, height:sheetH },
+                 source:{ width:W(), height:H() }, keys:[] };
+  placed.forEach(({ k, sx, sy }) => {
+    ctx.drawImage(renderKey(k), sx, sy);
+    meta.keys.push({ name:k.name, row:k.row,
+                     sprite:{ x:sx, y:sy, w:k.w, h:k.h },
+                     source:{ x:k.x, y:k.y, w:k.w, h:k.h } });
+  });
+
+  const zip = new JSZip();
+  zip.file('sprite.png', await toBlob(sheet));
+  zip.file('sprite.json', JSON.stringify(meta, null, 2));
+  downloadBlob(await zip.generateAsync({ type:'blob' }), 'keyboard-sprite.zip');
+  setStatus(`Sprite ${sheetW}×${sheetH}px với ${keys.length} phím.`, 'ok');
+};
+
+/* ═════════════════════ sinh ảnh bàn phím bằng AI ═════════════════
+   Prompt được rút ngược từ hai ảnh mà công cụ dò đúng 53/53 phím. Phần
+   "TECHNICAL CONSTRAINTS" mới là thứ quyết định dò được hay không — xem
+   test_resource/PROMPT.md để biết mỗi ràng buộc chống lại kiểu hỏng nào. */
+const THEMES = {
+  'Christmas':      ['warm cream','deep christmas red','dark pine green',
+    'gift, wreath, gingerbread man, tree, bauble, holly',
+    "Santa's sleigh flying over a snowy village at night",'soft claymation, hand-painted'],
+  'Halloween':      ['bone white','dark blood red','dark moss green',
+    'pumpkin, ghost, wreath of twigs, bare tree, bat, spider',
+    'moonlit graveyard with crooked headstones','storybook illustration, cobweb line art'],
+  'Sakura / Hanami':['pale ivory','deep plum','deep pine green',
+    'cherry blossom, koi, paper lantern, fan, origami crane, torii',
+    'river of falling petals under a night torii gate','delicate watercolour, gold linework'],
+  'Ocean / Tide':   ['sea-foam white','coral orange','deep teal',
+    'shell, starfish, coral, jellyfish, anchor, wave',
+    'whale breaching through a moonlit ocean','gouache, soft gradients'],
+  'Autumn / Harvest':['oat beige','burnt sienna','deep olive green',
+    'maple leaf, acorn, pumpkin, mushroom, chestnut, wheat',
+    'misty forest path buried in fallen leaves','textured paper illustration'],
+  'Space / Cosmos': ['off-white','magenta nebula','deep indigo',
+    'planet, rocket, astronaut, UFO, galaxy, comet',
+    'spiral galaxy over a crater-pocked moon','flat vector with soft glow'],
+  'Cyberpunk Neon': ['charcoal white','hot pink','electric violet',
+    'circuit chip, drone, hologram, katana, capsule, antenna',
+    'rainy neon megacity skyline at night','synthwave, chrome edges'],
+  'Cottagecore':    ['butter cream','terracotta','deep herb green',
+    'teapot, jam jar, hen, honeycomb, wildflower, basket',
+    'rolling meadow with a thatched cottage','pastel pencil, soft grain'],
+  'Retro Arcade':   ['bone white','cherry red','cobalt blue',
+    'joystick, pixel heart, cartridge, coin, ghost sprite, D-pad',
+    'pixel-art landscape with an 8-bit sunset','chunky pixel art with soft 3D shading'],
+  'Desert / Southwest':['sand ivory','rust clay','deep cactus green',
+    'cactus, sun, lizard, pottery, feather, agave',
+    'canyon at sunset with tall mesas','flat geometric, warm palette'],
+  'Nordic / Winter':['snow white','lingonberry red','deep navy blue',
+    'snowflake, reindeer, mitten, pine, sweater knit, cabin',
+    'aurora over a frozen fjord','scandinavian folk, geometric'],
+  'Botanical Lab':  ['paper white','deep rose red','forest green',
+    'monstera, fern, cactus, terrarium, watering can, seedling',
+    'greenhouse interior full of hanging plants','botanical plate illustration'],
+  'Sushi / Izakaya':['rice white','tuna red','deep matcha green',
+    'nigiri, ramen bowl, sake bottle, chopsticks, tamago, lantern',
+    'night alley of izakaya lanterns','thick-line cartoon, glossy'],
+  'Steampunk':      ['aged parchment','oxblood','dark verdigris teal',
+    'gear, goggles, airship, pocket watch, valve, key',
+    'brass airship over a clockwork city','etched engraving with metallic sheen'],
+  'Candy / Sweets': ['milk white','strawberry pink','deep jade green',
+    'lollipop, donut, cupcake, gummy bear, macaron, ice cream',
+    'candy landscape with chocolate rivers','glossy 3D render, bouncy shapes'],
+};
+
+/* Sáu trục biến thể. Chúng chỉ đụng tới phần THẨM MỸ — chỗ đặt màu nhấn, chỗ
+   đặt hoạ tiết, cách vẽ glyph, dáng phím. Bộ khung mà máy dò dựa vào (nền xám,
+   không đế, khe hở, độ tương phản, đúng 9-11-10-9-9-5, không phối cảnh) thì
+   nằm ngoài, không trục nào chạm vào được.
+   Phương án số 0 của mọi trục = đúng bố cục của hai ảnh mẫu đã dò 53/53. */
+const AX = {
+  render: ['dáng phím', [
+    ['giống mẫu', 'soft 3D keycaps, gently rounded rectangles with a visible bevelled skirt, matte finish, even diffuse studio light from the upper left'],
+    ['lòng lõm',  'sculpted keycaps with a deep dished top and a tall bevelled skirt, satin finish, soft light from directly above'],
+    ['chiclet',   'low-profile flat chiclet caps with a slight edge chamfer, smooth semi-matte finish, even light from the upper left'],
+    ['men sứ',    'thick doubleshot caps with rounded shoulders and a soft ceramic sheen, light from the upper right'],
+    ['nhám lì',   'caps with a fine grained texture and a wide flat top, fully matte, flat even light with almost no shadow'],
+  ]],
+  accent: ['nhấn màu', [
+    ['giống mẫu', 'Shift and Backspace are accent A. Ctrl, Enter and any plain caps in row 1 are accent B. Every other cap is the light colour.'],
+    ['chia trái–phải', 'The caps on the left edge of the last two rows (Shift, Ctrl) are accent A; the caps on the right edge (Backspace, Enter) are accent B; any plain caps in row 1 are accent A. Every other cap is the light colour.'],
+    ['bốn phím lệnh', 'All four big modifiers — Shift, Backspace, Ctrl and Enter — are accent A. Any plain caps in row 1, and the spacebar, are accent B. Every other cap is the light colour.'],
+    ['viền ngoài', 'Every cap sitting on the outer edge of the board — the whole leftmost column, the whole rightmost column — is accent B, while Shift, Backspace, Ctrl and Enter are accent A. All caps in the interior are the light colour.'],
+    ['rải rác', 'Shift, Backspace, Ctrl and Enter are accent A. Any plain caps in row 1 are accent B, and so are five further single caps scattered at irregular positions across rows 2, 3 and 4. Every other cap is the light colour.'],
+    ['đảo sáng–tối', 'Inverted board: most caps are accent B, and the light colour appears only on Shift, Backspace, Ctrl, Enter, the spacebar and the six illustrated caps of row 1.'],
+  ]],
+  row1: ['hàng 1', [
+    ['giống mẫu', '6 keycaps, each showing ONE subject from this list and never two on the same cap — {M} — then a visible gap one keycap wide, then 3 completely plain caps, ending flush at the right edge'],
+    ['vẽ hết',    'all 9 keycaps illustrated, each showing ONE subject and never two on the same cap — {M} — with three of the subjects repeated in a different composition, ending flush at the right edge'],
+    ['đảo bên',   '3 completely plain caps first, then a visible gap one keycap wide, then 6 keycaps each showing ONE subject and never two on the same cap — {M} — ending flush at the right edge'],
+    ['xen kẽ',    'illustrated and plain caps alternating across the row — 5 illustrated caps, each showing ONE subject from this list and never two on the same cap — {M} — separated by 4 completely plain caps, ending flush at the right edge'],
+    ['kẹp giữa',  '2 completely plain caps, then 6 keycaps each showing ONE subject and never two on the same cap — {M} — then 1 completely plain cap, ending flush at the right edge'],
+  ]],
+  orn: ['trang trí', [
+    ['giống mẫu', 'A small {O} ornament sits in a corner of the first and last cap of rows 2, 3 and 4. Every other blank cap is completely plain.'],
+    ['rải rác',   'About eight blank caps at irregular positions across rows 2, 3, 4 and 5 each carry a small {O} ornament. Every other blank cap is completely plain.'],
+    ['sạch trơn', 'No ornaments at all: every blank cap is completely plain.'],
+    ['bốn góc',   'Only the four corner caps of the whole board carry a small {O} ornament. Every other blank cap is completely plain.'],
+    ['một hàng',  'Every cap of row 3 carries a small {O} ornament. Every other blank cap is completely plain.'],
+    ['dày ở mép', 'Every cap in the leftmost and rightmost column carries a small {O} ornament. The caps in the interior are completely plain.'],
+  ]],
+  space: ['phím Space', [
+    ['giống mẫu', 'one wide panoramic illustration of {S}'],
+    ['huy hiệu',  'one single centred emblem drawn from the theme, on an otherwise solid accent cap'],
+    ['viền chỉ',  'nothing in the middle — only a thin decorative border running along its edge, on an otherwise plain light cap'],
+    ['chuyển sắc','a smooth gradient between the two accent colours, with a small silhouette of {S} at one end'],
+    ['hoạ tiết lặp','a repeating pattern of tiny theme motifs running its whole length'],
+  ]],
+  glyph: ['glyph phím lệnh', [
+    ['giống mẫu', 'Shift shows an outline arrow-up glyph, Backspace an outline backspace glyph, Enter an outline return glyph.'],
+    ['vật thay glyph', 'Instead of standard glyphs, Shift, Backspace and Enter each show a themed object that reads as its function — something pointing up, something erasing, something turning back.'],
+    ['đặc + hoạ tiết', 'Shift, Backspace and Enter show solid filled glyphs, each paired with a small theme ornament in a corner of the same cap.'],
+    ['bỏ trống',  'Shift, Backspace, Ctrl and Enter carry no glyph at all — they are plain accent caps.'],
+    ['đục lỗ',    'The glyphs on Shift, Backspace and Enter are drawn as if cut clean out of the cap, showing the theme colour through the opening.'],
+  ]],
+};
+const AX_KEYS = Object.keys(AX);
+const baseVariant = () => Object.fromEntries(AX_KEYS.map(k => [k, 0]));
+let variant = baseVariant();
+
+const rollVariant = () => {
+  const prev = JSON.stringify(variant);
+  for (let i = 0; i < 20; i++){                       // đừng gieo trúng lại y cũ
+    const v = Object.fromEntries(AX_KEYS.map(k =>
+      [k, Math.floor(Math.random() * AX[k][1].length)]));
+    if (JSON.stringify(v) !== prev){ variant = v; return; }
+  }
+};
+const variantLabel = () =>
+  AX_KEYS.map(k => `${AX[k][0]}: ${AX[k][1][variant[k]][0]}`).join(' · ');
+
+function buildPrompt(name){
+  const t = THEMES[name];
+  /* Bảng màu chỉ ĐẶT TÊN ba màu; chỗ nào dùng màu nào thì để mục COLOUR
+     PLACEMENT quyết, kẻo hai chỗ nói khác nhau. */
+  const palette = t
+    ? `Palette: light colour = ${t[0]}, accent A = ${t[1]}, accent B = ${t[2]}.\n` +
+      `Artwork style: ${t[5]}`
+    : `Palette: pick three colours that fit the theme — one light keycap colour, plus\n` +
+      `two deep saturated accents (accent A and accent B). None of the three may be\n` +
+      `grey or beige-grey.\nArtwork style: pick one that fits the theme and keep it consistent everywhere.`;
+  const motif = t ? t[3] : 'six distinct objects iconic to the theme, one per cap';
+  const scene = t ? t[4] : 'one wide panoramic scene of the theme';
+  const orn   = t ? t[3].split(',')[0].trim() : 'theme';
+  const ax = k => AX[k][1][variant[k]][1]
+    .replace('{M}', motif).replace('{S}', scene).replace('{O}', orn);
+  /* Dòng hàng 1 do biến thể sinh ra dài ngắn khác nhau; ngắt tay cho thẳng cột
+     với các dòng row còn lại, prompt dễ đọc thì cũng dễ soi lỗi hơn. */
+  const wrap = (s, indent) => {
+    const out = []; let line = '';
+    for (const w of s.split(' ')){
+      if (line && (line + ' ' + w).length > 74 - indent.length){ out.push(line); line = w; }
+      else line = line ? line + ' ' + w : w;
+    }
+    if (line) out.push(line);
+    return out.join('\n' + indent);
+  };
+
+  return `Top-down flat lay of a 53-key compact mechanical keyboard, keycaps only —
+no case, no frame, no plate, keycaps floating directly on the background.
+
+THEME: ${name}
+${palette}
+
+LAYOUT — exactly 6 rows. This is a standard ANSI keyboard with the whole
+right-hand column removed. Every row spans the SAME total board width: rows 1,
+2, 3, 5 and 6 all begin at one common left edge and end at one common right
+edge, so a row holding fewer keys simply has wider keycaps. Row 4 is the only
+exception — inset by half a keycap on the left and on the right. No row is
+left-aligned with a ragged right edge, no row is left half-empty.
+  row 1 (9 keys):  ${wrap(ax('row1'), '                   ')}
+  row 2 (11 keys): the narrowest keycaps on the board — 11 of them, equal width,
+                   spanning the full board, otherwise plain
+  row 3 (10 keys): 10 equal 1u keycaps spanning the full board, otherwise plain
+  row 4 (9 keys):  9 equal 1u keycaps, inset half a keycap on both sides,
+                   otherwise plain
+  row 5 (9 keys):  Shift (1.5u), 7 plain 1u keycaps, Backspace (1.5u)
+                   — 10u, spanning the full board
+  row 6 (5 keys):  Ctrl (1.5u), Fn (1u, small themed object), Spacebar (5u),
+                   Fn (1u, small themed object), Enter (1.5u)
+                   — 10u, exactly as wide as row 5
+
+COLOUR PLACEMENT: ${wrap(ax('accent'), '')}
+
+DECORATION: ${wrap(ax('orn'), '')}
+${wrap(ax('glyph'), '')}
+${wrap('The spacebar carries ' + ax('space') + '.', '')}
+
+RENDER: ${wrap(ax('render') + ', subtle contact shadow directly under each cap. Clean product-render look.', '')}
+
+TECHNICAL CONSTRAINTS (mandatory):
+- Background: flat, perfectly uniform neutral mid-grey #7C7C7C. No gradient, no
+  vignette, no texture, no glow, no reflections, no props.
+- Nothing behind the keycaps: no case, no plate, no tray, no panel, no shadow
+  slab. Between and around every cap there must be nothing but flat background.
+- Every keycap clearly separated: an unbroken strip of pure background between
+  neighbours, at least 8% of a key's width. Keys must never touch or overlap.
+- CONTRAST IS CRITICAL. Both accent colours must be DEEP AND SATURATED, clearly
+  darker than the #7C7C7C background — around #6B2737 or #24402C in depth. Never
+  muted, sage, slate, dusty, pastel or greyish: those land at the same brightness
+  as the background and the key disappears. The light keycap colour must likewise
+  be clearly brighter than the background, near #E8DFD2 or lighter.
+- The key counts per row are exact: 9, 11, 10, 9, 9, 5 — 53 keycaps in total.
+  Count each row before you draw. Rows 2, 3 and 4 must NOT end up with the same
+  number of caps as each other; row 2 has the most, row 4 the fewest.
+- Straight orthogonal grid. No perspective, no tilt, no rotation, no fisheye.
+- No letters, no numbers, no words anywhere on the keycaps.
+- No watermark, no logo, no signature, no caption anywhere in the image.
+- Margin of clean background around the whole keyboard.
+- Output at least 2000px on the long side.`;
+}
+
+/* ── cài đặt lưu trong trình duyệt ── */
+const AI_DEFAULTS = {
+  google: { model:'gemini-3.1-flash-image', size:'4:3', extra:'2K',
+            sizeLbl:'Tỉ lệ', extraLbl:'Độ phân giải',
+            note:'Tỉ lệ nhận: 1:1 · 2:3 · 3:2 · 3:4 · 4:3 · 4:5 · 5:4 · 9:16 · 16:9 · 21:9. ' +
+                 'Độ phân giải: 512 · 1K · 2K · 4K (2K/4K chỉ có ở gemini-3.x).' },
+  openai: { model:'gpt-image-2', size:'2048x1792', extra:'https://api.openai.com/v1',
+            sizeLbl:'Kích thước', extraLbl:'Base URL',
+            note:'⚠ api.openai.com KHÔNG trả header CORS nên gọi thẳng từ trình duyệt luôn ' +
+                 'thất bại — đã kiểm chứng. Phải trỏ Base URL sang một proxy có bật CORS, ' +
+                 'hoặc một dịch vụ tương thích OpenAI cho phép gọi từ trình duyệt.' },
+};
+/* REST của Gemini nhận ENUM chứ không nhận chuỗi "4:3" như trong tài liệu curl —
+   tên enum lấy từ discovery doc của API. */
+const G_ASPECT = { '1:1':'ONE_BY_ONE', '2:3':'TWO_BY_THREE', '3:2':'THREE_BY_TWO',
+  '3:4':'THREE_BY_FOUR', '4:3':'FOUR_BY_THREE', '4:5':'FOUR_BY_FIVE',
+  '5:4':'FIVE_BY_FOUR', '9:16':'NINE_BY_SIXTEEN', '16:9':'SIXTEEN_BY_NINE',
+  '21:9':'TWENTY_ONE_BY_NINE', '1:8':'ONE_BY_EIGHT', '8:1':'EIGHT_BY_ONE',
+  '1:4':'ONE_BY_FOUR', '4:1':'FOUR_BY_ONE' };
+const G_SIZE = { '512':'FIVE_TWELVE', '1K':'ONE_K', '2K':'TWO_K', '4K':'FOUR_K' };
+
+const LS = k => `ksplit.${k}`;
+const setAiMsg = (m, cls='') => { const e = $('aiMsg'); e.textContent = m; e.className = 'row aimsg ' + cls; };
+
+function aiApplyProvider(keepKey){
+  const p = $('aiProv').value, d = AI_DEFAULTS[p];
+  $('aiSizeLbl').textContent  = d.sizeLbl;
+  $('aiExtraLbl').textContent = d.extraLbl;
+  $('aiProvNote').textContent = d.note;
+  $('aiModel').value = localStorage.getItem(LS('model.' + p)) || d.model;
+  $('aiSize').value  = localStorage.getItem(LS('size.'  + p)) || d.size;
+  $('aiExtra').value = localStorage.getItem(LS('extra.' + p)) || d.extra;
+  if (!keepKey) $('aiKey').value = localStorage.getItem(LS('key.' + p)) || '';
+}
+
+function aiInit(){
+  const sel = $('aiTheme');
+  Object.keys(THEMES).forEach(n => sel.add(new Option(n, n)));
+  sel.add(new Option('Tự nhập…', '__custom'));
+  sel.value = localStorage.getItem(LS('theme')) || 'Christmas';
+  $('aiProv').value = localStorage.getItem(LS('prov')) || 'google';
+  $('aiVar').value  = localStorage.getItem(LS('var'))  || 'base';
+  if ($('aiVar').value === 'rand') rollVariant();
+  aiApplyProvider();
+  aiRebuild();
+}
+
+function aiThemeName(){
+  return $('aiTheme').value === '__custom'
+    ? ($('aiCustom').value.trim() || 'Custom')
+    : $('aiTheme').value;
+}
+function aiRebuild(){
+  $('aiCustomRow').style.display = $('aiTheme').value === '__custom' ? '' : 'none';
+  $('aiVarNote').textContent = $('aiVar').value === 'base'
+    ? 'Bố cục y hệt hai ảnh mẫu. Chọn “Ngẫu nhiên” hoặc bấm 🎲 để đổi chỗ đặt màu, ' +
+      'chỗ đặt hoạ tiết, glyph và dáng phím — phần ràng buộc kỹ thuật giữ nguyên.'
+    : variantLabel();
+  $('aiPrompt').value = buildPrompt(aiThemeName());
+}
+
+$('aiVar').onchange = () => {
+  if ($('aiVar').value === 'base') variant = baseVariant(); else rollVariant();
+  localStorage.setItem(LS('var'), $('aiVar').value);
+  aiRebuild();
+};
+$('aiDice').onclick = () => { $('aiVar').value = 'rand'; $('aiVar').onchange(); };
+
+$('aiProv').onchange = () => {
+  localStorage.setItem(LS('prov'), $('aiProv').value); aiApplyProvider();
+};
+$('aiTheme').onchange = () => {
+  localStorage.setItem(LS('theme'), $('aiTheme').value); aiRebuild();
+};
+$('aiCustom').oninput = aiRebuild;
+$('aiReset').onclick = aiRebuild;
+$('aiKey').oninput   = () => localStorage.setItem(LS('key.'   + $('aiProv').value), $('aiKey').value);
+$('aiModel').oninput = () => localStorage.setItem(LS('model.' + $('aiProv').value), $('aiModel').value);
+$('aiSize').oninput  = () => localStorage.setItem(LS('size.'  + $('aiProv').value), $('aiSize').value);
+$('aiExtra').oninput = () => localStorage.setItem(LS('extra.' + $('aiProv').value), $('aiExtra').value);
+
+$('aiCopy').onclick = async () => {
+  const txt = $('aiPrompt').value;
+  try { await navigator.clipboard.writeText(txt); setAiMsg('Đã copy prompt.', 'ok'); }
+  catch { $('aiPrompt').select(); document.execCommand('copy'); setAiMsg('Đã copy prompt.', 'ok'); }
+};
+
+/* ── gọi API ──
+   Gemini cho gọi thẳng từ trình duyệt (đã kiểm: preflight và response đều có
+   header CORS). OpenAI thì KHÔNG — preflight qua nhưng response thật không có
+   Access-Control-Allow-Origin, nên bắt buộc phải qua proxy; đó là lý do có ô
+   Base URL. Key nằm lộ trong máy người dùng, đã cảnh báo ngay trên giao diện. */
+async function genGoogle(key, model, aspect, size, prompt){
+  const a = G_ASPECT[aspect];
+  if (!a) throw new Error(`Tỉ lệ "${aspect}" không hợp lệ. Nhận: ${Object.keys(G_ASPECT).join(' ')}`);
+  const cfg = { image: { aspectRatio: 'ASPECT_RATIO_' + a } };
+  /* Chỉ gemini-3.x nhận imageSize; model 2.5 vẫn parse qua nhưng tài liệu không
+     ghi nhận nên đừng gửi, kẻo hỏng ở khâu sau mà khó lần ra. */
+  if (size && /gemini-3/.test(model)){
+    const s = G_SIZE[size.toUpperCase()];
+    if (!s) throw new Error(`Độ phân giải "${size}" không hợp lệ. Nhận: ${Object.keys(G_SIZE).join(' ')}`);
+    cfg.image.imageSize = 'IMAGE_SIZE_' + s;
+  }
+  const r = await fetch(
+    `https://generativelanguage.googleapis.com/v1/models/${encodeURIComponent(model)}:generateContent`,
+    { method:'POST',
+      headers:{ 'x-goog-api-key':key, 'Content-Type':'application/json' },
+      body: JSON.stringify({ contents:[{ parts:[{ text:prompt }] }],
+                             generationConfig:{ responseFormat: cfg } }) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error?.message || `HTTP ${r.status}`);
+  const part = (j.candidates?.[0]?.content?.parts || [])
+    .find(p => p.inlineData || p.inline_data);
+  const d = part && (part.inlineData || part.inline_data);
+  if (!d) throw new Error('API không trả về ảnh — có thể model không sinh được ảnh.');
+  return `data:${d.mimeType || d.mime_type || 'image/png'};base64,${d.data}`;
+}
+
+async function genOpenAI(key, model, size, base, prompt){
+  const r = await fetch(base.replace(/\/+$/, '') + '/images/generations',
+    { method:'POST',
+      headers:{ Authorization:`Bearer ${key}`, 'Content-Type':'application/json' },
+      body: JSON.stringify({ model, prompt, size, n:1 }) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error?.message || `HTTP ${r.status}`);
+  const d = j.data?.[0];
+  if (d?.b64_json) return 'data:image/png;base64,' + d.b64_json;
+  /* Ảnh trả về dạng URL sẽ làm canvas bị "tainted" → không đọc được pixel để dò
+     phím. Model gpt-image-* luôn trả base64 nên chỉ dall-e-* mới rơi vào đây. */
+  if (d?.url) throw new Error('Model này trả ảnh dạng URL, không đọc được pixel. Dùng model gpt-image-*.');
+  throw new Error('API không trả về ảnh.');
+}
+
+$('aiGo').onclick = async () => {
+  const prov = $('aiProv').value, key = $('aiKey').value.trim();
+  const model = $('aiModel').value.trim(), size = $('aiSize').value.trim();
+  const extra = $('aiExtra').value.trim(), prompt = $('aiPrompt').value.trim();
+  if (!key)    return setAiMsg('Chưa nhập API key.', 'err');
+  if (!model)  return setAiMsg('Chưa nhập tên model.', 'err');
+  if (!prompt) return setAiMsg('Prompt đang trống.', 'err');
+  if (prov === 'openai' && !extra) return setAiMsg('Chưa nhập Base URL.', 'err');
+
+  $('aiGo').disabled = true;
+  setAiMsg('Đang sinh ảnh… thường mất 15–60 giây.');
+  try {
+    const url = prov === 'google' ? await genGoogle(key, model, size, extra, prompt)
+                                  : await genOpenAI(key, model, size, extra, prompt);
+    setAiMsg('Đã có ảnh — đang dò phím…', 'ok');
+    loadImage(url, () => { $('btnDetect').click(); setAiMsg('Xong. Xem kết quả bên dưới.', 'ok'); });
+  } catch (e){
+    /* fetch ném TypeError khi trình duyệt chặn CORS hoặc mất mạng — lúc đó
+       không có mã lỗi HTTP nào để hiển thị, phải nói rõ kẻo tưởng sai key. */
+    /* "limit: 0" cho free_tier nghĩa là gói miễn phí không có model đó, chứ
+       không phải xài hết hạn mức — nói rõ kẻo ngồi chờ hết quota vô ích. */
+    const quota = /quota|RESOURCE_EXHAUSTED|free_tier|rate.?limit/i.test(e.message || '');
+    const tip = quota
+      ? '\n\n→ Nếu thấy “limit: 0” thì gói miễn phí không có model này. Thử đổi Model ' +
+        'sang gemini-2.5-flash-image, hoặc bật thanh toán cho dự án.'
+      : '';
+    setAiMsg(!(e instanceof TypeError) ? 'Lỗi: ' + e.message + tip
+      : prov === 'openai'
+        ? 'Trình duyệt chặn (CORS). api.openai.com không trả header cho phép gọi từ ' +
+          'trang web — hãy trỏ Base URL sang proxy có bật CORS.'
+        : 'Không gọi được API: mất mạng, trình duyệt chặn (CORS), hoặc bị tường lửa chặn.',
+      'err');
+  } finally { $('aiGo').disabled = false; }
+};
+
+/* ── kéo đổi bề rộng cột phải ── */
+const ASIDE_MIN = 280, ASIDE_DEF = 340, STAGE_MIN = 320;
+const aside = document.querySelector('aside');
+/* Giữ riêng bề rộng người dùng muốn, chỉ kẹp lúc vẽ. Nếu kẹp thẳng vào biến thì
+   thu nhỏ cửa sổ rồi phóng lại sẽ mất bề rộng cũ. */
+let asideWant = +localStorage.getItem(LS('asideW')) || ASIDE_DEF;
+
+function applyAsideW(){
+  const max = Math.max(ASIDE_MIN, innerWidth - STAGE_MIN);
+  aside.style.width = Math.round(Math.min(Math.max(asideWant, ASIDE_MIN), max)) + 'px';
+  syncOverlaySize();   // #stage hẹp/rộng lại thì ảnh co giãn theo, overlay phải bám kịp
+}
+applyAsideW();
+addEventListener('resize', applyAsideW);
+
+$('gutter').addEventListener('pointerdown', e => {
+  e.preventDefault();
+  const g = e.currentTarget, x0 = e.clientX, w0 = aside.offsetWidth;
+  g.setPointerCapture(e.pointerId);
+  g.classList.add('drag');
+  document.body.classList.add('resizing');
+
+  const move = ev => { asideWant = w0 + (x0 - ev.clientX); applyAsideW(); };  // kéo trái = rộng ra
+  const up = () => {
+    g.releasePointerCapture(e.pointerId);
+    g.classList.remove('drag');
+    document.body.classList.remove('resizing');
+    g.removeEventListener('pointermove', move);
+    asideWant = aside.offsetWidth;
+    localStorage.setItem(LS('asideW'), asideWant);
+  };
+  g.addEventListener('pointermove', move);
+  g.addEventListener('pointerup', up, { once: true });
+  g.addEventListener('pointercancel', up, { once: true });
+});
+
+$('gutter').addEventListener('dblclick', () => {
+  asideWant = ASIDE_DEF;
+  applyAsideW();
+  localStorage.setItem(LS('asideW'), asideWant);
+});
+
+aiInit();
+</script>
+</body>
+</html>
