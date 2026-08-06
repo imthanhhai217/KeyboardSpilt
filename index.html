@@ -252,9 +252,9 @@
           <option value="none">Giữ nguyên nền</option>
         </select></div>
       <div class="row"><span>Co viền</span>
-        <input type="range" id="erode" min="0" max="6" value="1"><b id="erodeV">1</b></div>
+        <input type="range" id="erode" min="0" max="6" value="0"><b id="erodeV">0</b></div>
       <div class="row"><span>Mượt viền</span>
-        <input type="range" id="feather" min="0" max="5" value="1"><b id="featherV">1</b></div>
+        <input type="range" id="feather" min="0" max="5" value="0"><b id="featherV">0</b></div>
       <div class="row"><label class="chk"><input type="checkbox" id="decon" checked>
         Khử ám màu nền ở mép</label></div>
       <div class="row hint">Bấm “PNG” ở mỗi dòng để tải riêng từng phím.</div>
@@ -809,12 +809,13 @@ function refreshMaskPreview(){
   if (!keys.length || !SIL){ maskPreview = null; return; }
   const w = W(), h = H(), m = new Uint8Array(w * h);
   keys.forEach(k => {
-    const a = maskAlpha(k);
-    for (let y = 0; y < k.h; y++){
-      const sy = k.y + y; if (sy < 0 || sy >= h) continue;
-      for (let x = 0; x < k.w; x++){
-        const sx = k.x + x; if (sx < 0 || sx >= w) continue;
-        if (a[y*k.w + x] > 0.35) m[sy*w + sx] = 1;
+    const pad = KEY_PAD, kw = k.w + pad*2, kh = k.h + pad*2;
+    const a = maskAlpha(k, pad);
+    for (let y = 0; y < kh; y++){
+      const sy = k.y - pad + y; if (sy < 0 || sy >= h) continue;
+      for (let x = 0; x < kw; x++){
+        const sx = k.x - pad + x; if (sx < 0 || sx >= w) continue;
+        if (a[y*kw + x] > 0.35) m[sy*w + sx] = 1;
       }
     }
   });
@@ -1362,14 +1363,18 @@ function boxBlur(src, w, h, r){
    ra mép phím sẽ không có pixel phím nào chặn ở cả hai đầu. Bao lồi là chính ý
    đó nhưng quét theo MỌI hướng. Keycap là hình lồi (chữ nhật bo góc), nên bao
    lồi của nó đúng bằng chính nó — lấp sạch lỗ mà không phá góc bo. */
-function convexFill(comp, w, h){
+/* Điểm mốc lấy theo MÉP NGOÀI của pixel, không lấy toạ độ pixel.
+   Pixel (x,y) chiếm ô [x, x+1) × [y, y+1). Nếu dựng bao lồi qua toạ độ pixel
+   thì đường biên chạy qua TÂM hàng pixel ngoài cùng, cắt mất nửa pixel quanh
+   toàn bộ phím. Đưa cả bốn góc ô vào thì bao lồi ôm trọn từng ô. */
+function convexHull(comp, w, h){
   const pts = [];
   for (let y = 0; y < h; y++){
     let a = -1, b = -1;
     for (let x = 0; x < w; x++) if (comp[y*w + x]){ if (a < 0) a = x; b = x; }
-    if (a >= 0){ pts.push([a, y]); if (b !== a) pts.push([b, y]); }
+    if (a >= 0) pts.push([a, y], [b+1, y], [a, y+1], [b+1, y+1]);
   }
-  if (pts.length < 3) return comp;
+  if (pts.length < 3) return null;
   pts.sort((p, q) => p[0] - q[0] || p[1] - q[1]);
   const cross = (o, a, b) => (a[0]-o[0])*(b[1]-o[1]) - (a[1]-o[1])*(b[0]-o[0]);
   const lower = [], upper = [];
@@ -1382,26 +1387,52 @@ function convexFill(comp, w, h){
     while (upper.length >= 2 && cross(upper[upper.length-2], upper[upper.length-1], p) <= 0) upper.pop();
     upper.push(p);
   }
-  const hull = lower.slice(0, -1).concat(upper.slice(0, -1));
-  const out = new Uint8Array(w*h);
-  for (let y = 0; y < h; y++){
-    let lo = Infinity, hi = -Infinity;
-    for (let i = 0; i < hull.length; i++){
-      const [x1, y1] = hull[i], [x2, y2] = hull[(i+1) % hull.length];
-      if ((y1 <= y && y2 > y) || (y2 <= y && y1 > y)){
-        const x = x1 + (y - y1) * (x2 - x1) / (y2 - y1);
-        if (x < lo) lo = x;
-        if (x > hi) hi = x;
-      }
-    }
-    if (lo <= hi)
-      out.fill(1, y*w + Math.max(0, Math.round(lo)), y*w + Math.min(w, Math.round(hi) + 1));
-  }
-  return out;
+  return lower.slice(0, -1).concat(upper.slice(0, -1));
 }
 
-function maskAlpha(k){
-  const w = k.w, h = k.h, n = w*h, IW = W(), IH = H();
+/* Tô đa giác bằng ĐỘ PHỦ THẬT chứ không bật/tắt từng pixel.
+   Bản cũ làm tròn hai đầu mỗi hàng về số nguyên, nên cạnh cong hoá thành bậc
+   thang — đo trên phím "z" thấy mép trái nhảy tới 6px giữa hai hàng kề nhau.
+   Ở đây mỗi pixel lấy đúng phần diện tích nằm trong đa giác: bề ngang tính
+   giải tích, bề dọc lấy 4 lát cắt. Mép ra thoải đều, không cần bôi mờ sau đó
+   nữa — mà bôi mờ mới chính là thứ làm nhoè và ăn lẹm vào phím. */
+function fillHullAA(hull, w, h){
+  const a = new Float32Array(w*h);
+  if (!hull || hull.length < 3) return a;
+  const SS = 4;
+  for (let y = 0; y < h; y++){
+    for (let s = 0; s < SS; s++){
+      const yy = y + (s + 0.5) / SS;
+      let lo = Infinity, hi = -Infinity;
+      for (let i = 0; i < hull.length; i++){
+        const [x1, y1] = hull[i], [x2, y2] = hull[(i+1) % hull.length];
+        if ((y1 <= yy && y2 > yy) || (y2 <= yy && y1 > yy)){
+          const x = x1 + (yy - y1) * (x2 - x1) / (y2 - y1);
+          if (x < lo) lo = x;
+          if (x > hi) hi = x;
+        }
+      }
+      if (lo >= hi) continue;
+      lo = Math.max(0, lo); hi = Math.min(w, hi);
+      for (let x = Math.floor(lo); x < Math.ceil(hi); x++){
+        const cov = Math.min(x+1, hi) - Math.max(x, lo);
+        if (cov > 0) a[y*w + x] += cov / SS;
+      }
+    }
+  }
+  for (let i = 0; i < a.length; i++) if (a[i] > 1) a[i] = 1;
+  return a;
+}
+
+/* Chừa lề trong suốt quanh phím. Hộp cắt ôm sát biên dạng nên phím CHẠM đúng
+   mép canvas; ở đó không còn chỗ cho dải chuyển alpha, mà phép co viền lẫn
+   phép bôi mờ đều bỏ qua pixel sát mép (không có hàng xóm để lấy min / để
+   trung bình). Kết quả là bốn cạnh bị cắt phẳng lì: đo hàng giữa phím "z"
+   thấy alpha = 255 ngay từ cột 0. Chừa 2px là đủ cho dải chuyển. */
+const KEY_PAD = 2;
+
+function maskAlpha(k, pad = KEY_PAD){
+  const w = k.w + pad*2, h = k.h + pad*2, n = w*h, IW = W(), IH = H();
   const erode = +$('erode').value;
   const feather = +$('feather').value;
 
@@ -1410,18 +1441,18 @@ function maskAlpha(k){
   const solid = new Uint8Array(n);
   if (SIL){
     for (let y = 0; y < h; y++){
-      const sy = k.y + y - SIL.oy; if (sy < 0 || sy >= SIL.h) continue;
+      const sy = k.y - pad + y - SIL.oy; if (sy < 0 || sy >= SIL.h) continue;
       for (let x = 0; x < w; x++){
-        const sx = k.x + x - SIL.ox; if (sx < 0 || sx >= SIL.w) continue;
+        const sx = k.x - pad + x - SIL.ox; if (sx < 0 || sx >= SIL.w) continue;
         if (SIL.m[sy*SIL.w + sx]) solid[y*w + x] = 1;
       }
     }
   } else {
     const tol = +$('loose').value;
     for (let y = 0; y < h; y++){
-      const sy = k.y + y; if (sy < 0 || sy >= IH) continue;
+      const sy = k.y - pad + y; if (sy < 0 || sy >= IH) continue;
       for (let x = 0; x < w; x++){
-        const sx = k.x + x; if (sx < 0 || sx >= IW) continue;
+        const sx = k.x - pad + x; if (sx < 0 || sx >= IW) continue;
         if (Math.abs(LUM[sy*IW + sx] - BGL) > tol) solid[y*w + x] = 1;
       }
     }
@@ -1470,13 +1501,10 @@ function maskAlpha(k){
       if (comp[y*w + x] && colCnt[x] > cMax * 0.25) clean[y*w + x] = 1;
   }
 
-  // bao lồi của phần đã dọn chính là hình phím — xem chú thích ở convexFill
-  const hull = convexFill(clean, w, h);
-  const inside = new Float32Array(n);
-  for (let p = 0; p < n; p++) if (hull[p]) inside[p] = 1;
+  // bao lồi của phần đã dọn chính là hình phím — xem chú thích ở convexHull
+  let a = fillHullAA(convexHull(clean, w, h), w, h);
 
   // 1. co viền
-  let a = inside;
   for (let it = 0; it < erode; it++){
     const t = new Float32Array(n);
     for (let y = 0; y < h; y++)
@@ -1498,22 +1526,25 @@ function maskAlpha(k){
 }
 
 function renderKey(k){
-  const c = document.createElement('canvas');
-  c.width = Math.max(1, k.w); c.height = Math.max(1, k.h);
-  const ctx = c.getContext('2d');
   const mode = $('alphaMode').value;
+  // chỉ chế độ theo hình phím mới cần lề; hai chế độ kia cắt đúng khung
+  const pad = mode === 'mask' ? KEY_PAD : 0;
+  const cw = Math.max(1, k.w + pad*2), ch = Math.max(1, k.h + pad*2);
+  const c = document.createElement('canvas');
+  c.width = cw; c.height = ch;
+  const ctx = c.getContext('2d');
 
   if (mode === 'round'){
-    roundRectPath(ctx, 0, 0, k.w, k.h, Math.min(k.w, k.h) * 0.16);
+    roundRectPath(ctx, 0, 0, cw, ch, Math.min(cw, ch) * 0.16);
     ctx.clip();
   }
-  ctx.drawImage(srcCv, k.x, k.y, k.w, k.h, 0, 0, k.w, k.h);
+  ctx.drawImage(srcCv, k.x - pad, k.y - pad, cw, ch, 0, 0, cw, ch);
 
   if (mode === 'mask' && RGB){
-    const a = maskAlpha(k);
-    const id = ctx.getImageData(0, 0, k.w, k.h);
+    const a = maskAlpha(k, pad);
+    const id = ctx.getImageData(0, 0, cw, ch);
     const dec = $('decon').checked;
-    for (let p = 0; p < k.w * k.h; p++){
+    for (let p = 0; p < cw * ch; p++){
       const av = a[p];
       const i = p*4;
       // 3. khử ám nền cho dải bán trong suốt
@@ -1525,6 +1556,7 @@ function renderKey(k){
     }
     ctx.putImageData(id, 0, 0);
   }
+  c.pad = pad;                       // để bên xuất file ghi đúng vị trí gốc
   return c;
 }
 
@@ -1541,8 +1573,10 @@ $('btnZip').onclick = async () => {
   const zip = new JSZip(), folder = zip.folder('keys');
   const meta = { source:{ width:W(), height:H() }, background:$('alphaMode').value, keys:[] };
   for (const k of keys){
-    folder.file(`${k.name}.png`, await toBlob(renderKey(k)));
-    meta.keys.push({ name:k.name, row:k.row, source:{ x:k.x, y:k.y, w:k.w, h:k.h } });
+    const c = renderKey(k);
+    folder.file(`${k.name}.png`, await toBlob(c));
+    meta.keys.push({ name:k.name, row:k.row, file:{ w:c.width, h:c.height, pad:c.pad },
+                     source:{ x:k.x, y:k.y, w:k.w, h:k.h } });
   }
   zip.file('metadata.json', JSON.stringify(meta, null, 2));
   downloadBlob(await zip.generateAsync({ type:'blob' }), 'keyboard-keys.zip');
@@ -1553,10 +1587,14 @@ $('btnSprite').onclick = async () => {
   setStatus('Đang dựng sprite sheet…');
   const PAD = 6;
   const rows = []; keys.forEach(k => (rows[k.row] ||= []).push(k));
+  // vẽ trước để biết kích thước thật (đã tính cả lề trong suốt) rồi mới xếp chỗ
+  const canv = new Map(keys.map(k => [k, renderKey(k)]));
   const placed = []; let sheetW = 0, sheetH = PAD;
   rows.filter(Boolean).forEach(r => {
     let x = PAD, hMax = 0;
-    r.forEach(k => { placed.push({ k, sx:x, sy:sheetH }); x += k.w + PAD; hMax = Math.max(hMax, k.h); });
+    r.forEach(k => { const c = canv.get(k);
+      placed.push({ k, c, sx:x, sy:sheetH }); x += c.width + PAD;
+      hMax = Math.max(hMax, c.height); });
     sheetW = Math.max(sheetW, x); sheetH += hMax + PAD;
   });
 
@@ -1565,10 +1603,10 @@ $('btnSprite').onclick = async () => {
   const ctx = sheet.getContext('2d');
   const meta = { sprite:{ file:'sprite.png', width:sheetW, height:sheetH },
                  source:{ width:W(), height:H() }, keys:[] };
-  placed.forEach(({ k, sx, sy }) => {
-    ctx.drawImage(renderKey(k), sx, sy);
+  placed.forEach(({ k, c, sx, sy }) => {
+    ctx.drawImage(c, sx, sy);
     meta.keys.push({ name:k.name, row:k.row,
-                     sprite:{ x:sx, y:sy, w:k.w, h:k.h },
+                     sprite:{ x:sx, y:sy, w:c.width, h:c.height, pad:c.pad },
                      source:{ x:k.x, y:k.y, w:k.w, h:k.h } });
   });
 
