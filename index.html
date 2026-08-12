@@ -288,6 +288,13 @@
           <select id="aiPal" style="flex:1"></select>
           <button id="aiPalDice" class="ghost iconbtn" title="Gieo bảng màu ngẫu nhiên"
             aria-label="Gieo bảng màu ngẫu nhiên"><svg class="ic"><use href="#i-dice"/></svg></button></div>
+        <div class="row"><span>Đa dạng màu</span>
+          <select id="aiVariety" style="flex:1">
+            <option value="flat">Đồng đều — cả nhóm phím một màu</option>
+            <option value="mid">Vừa — không quá hai phím liền nhau cùng màu</option>
+            <option value="high">Cao — tô từng phím, hai phím kề nhau khác màu</option>
+          </select></div>
+        <div class="row hint" id="aiVarietyNote"></div>
         <div class="row" id="aiPalPrev"></div>
         <div class="row" id="aiPalEdit" style="display:none"></div>
         <div class="row hint" id="aiPalNote"></div>
@@ -309,6 +316,7 @@
           <select id="aiVar" style="flex:1">
             <option value="base">Giống ảnh mẫu</option>
             <option value="rand">Ngẫu nhiên</option>
+            <option value="each">Gieo lại mỗi lần sinh</option>
           </select>
           <button id="aiDice" class="ghost iconbtn" title="Gieo lại biến thể"
             aria-label="Gieo lại biến thể"><svg class="ic"><use href="#i-dice"/></svg></button></div>
@@ -2846,11 +2854,46 @@ const AX = {
     ['đục lỗ',    'The glyphs on Shift, Backspace and Enter are drawn as if cut clean out of the cap, showing the theme colour through the opening.'],
   ]],
 };
+/* ── độ đa dạng màu ──────────────────────────────────────────────────────────
+   Mọi phương án của hai trục "nhấn màu" và "phổ màu" đều chia bàn phím thành
+   NHÓM, rồi tô mỗi nhóm một màu. Nên dù gieo trúng phương án nào thì trong một
+   ảnh, cả nhóm vẫn đồng màu — đúng thứ người dùng thấy: ba phím trơn góc trên
+   phải luôn cùng một màu, và mọi phím chữ cũng cùng một màu.
+
+   Trục này chồng lên trên, và chỉ nói về MÀU nên không đụng gì tới hình học:
+   nó phá nhóm ra chứ không đổi chỗ phím. Ràng buộc "một phím một màu phẳng"
+   giữ nguyên ở mọi mức — chuyển sắc BÊN TRONG một phím là thứ làm mặt nạ dò
+   vỡ, không được phép đánh đổi lấy vẻ đa dạng. */
+const VARIETY = {
+  flat: ['đồng đều', ''],
+  mid:  ['vừa',
+    'CAP-TO-CAP VARIETY: the placement above sets which palette colour each ' +
+    'group takes, but do not paint a group as one solid block. Inside every ' +
+    'group of three or more caps, break the run: no more than two caps in a ' +
+    'row anywhere on the board carry the same colour. Give the broken-out caps ' +
+    'another colour of the palette, chosen so the row still reads as belonging ' +
+    'together. Each individual cap stays ONE flat colour — the variety happens ' +
+    'cap to cap, never inside a cap.'],
+  high: ['cao',
+    'CAP-TO-CAP VARIETY: treat the placement above as a loose guide to where ' +
+    'the accents live, then colour the board cap by cap rather than group by ' +
+    'group. Every cap picks its own colour from the palette, and no two caps ' +
+    'that touch — side by side or one above the other — share a colour. Across ' +
+    'the whole board all five palette colours get real use, none of them ' +
+    'appearing on fewer than three caps. The four big command caps stay ' +
+    'readable as command caps: they keep accent colours, not the base colour. ' +
+    'Each individual cap stays ONE flat colour — the variety happens cap to ' +
+    'cap, never inside a cap.'],
+};
+const varietyMode = () => $('aiVariety').value;
+
 const AX_KEYS = Object.keys(AX);
 const baseVariant = () => Object.fromEntries(AX_KEYS.map(k => [k, 0]));
 let variant = baseVariant();
 
 const rollVariant = () => {
+  rollRoles();
+  rollPalette();
   const prev = JSON.stringify(variant);
   for (let i = 0; i < 20; i++){                       // đừng gieo trúng lại y cũ
     const v = Object.fromEntries(AX_KEYS.map(k =>
@@ -2939,19 +2982,132 @@ function autoName(hex){
   return (L > 200 ? 'pale ' : L > 140 ? 'bright ' : L > 70 ? 'vivid ' : 'deep ') + hue;
 }
 
+/* ── sinh bảng màu mới ───────────────────────────────────────────────────────
+   Gieo trong 12 bộ dựng sẵn thì sớm muộn cũng quay lại chỗ cũ. Bộ này trộn
+   bảng mới theo lý thuyết màu rồi TỰ KIỂM bằng đúng hai thước mà phần sau của
+   công cụ dùng — không phát ra bảng nào mà máy dò hoặc máy khoá màu sẽ làm
+   hỏng. Trộn mù rồi để người dùng phát hiện lúc ảnh đã sinh xong là đắt.
+
+   Một sắc gốc, bốn màu nhấn lấy theo lược đồ; nền phím là bản rất sáng hoặc
+   rất tối của chính sắc gốc, nên bảng nào cũng "dính" với nhau chứ không phải
+   năm màu bốc ngẫu nhiên. */
+const SCHEMES = [
+  ['bổ túc',        [0, 180,  30, 210]],
+  ['tam giác',      [0, 120, 240,  60]],
+  ['bổ túc tách',   [0, 150, 210,  30]],
+  ['tứ giác',       [0,  90, 180, 270]],
+  ['tương đồng',    [0,  32,  64, 200]],
+];
+const hsl2hex = (h, s, l) => {
+  h = ((h % 360) + 360) % 360; s /= 100; l /= 100;
+  const c = (1 - Math.abs(2*l - 1)) * s, x = c * (1 - Math.abs((h/60) % 2 - 1)), m = l - c/2;
+  const [r, g, b] = h < 60  ? [c,x,0] : h < 120 ? [x,c,0] : h < 180 ? [0,c,x]
+                  : h < 240 ? [0,x,c] : h < 300 ? [x,0,c] : [c,0,x];
+  return '#' + [r,g,b].map(v => Math.round((v+m)*255).toString(16).padStart(2,'0')).join('').toUpperCase();
+};
+const rnd = (a, b) => a + Math.random() * (b - a);
+
+/* Hai điều kiện, đúng hai thứ đã làm hỏng ảnh trong quá khứ:
+   - mọi màu phải lệch nền đã chọn ≥ 120 (dưới ~90 máy dò bắt đầu hỏng),
+   - không màu nào trùng sắc với nền khoá màu, chừa gấp rưỡi bán kính nuốt.
+   Thêm điều kiện ba cho ra hồn con mắt: hai màu bất kỳ phải cách nhau ≥ 70,
+   kẻo bảng ra hai sắc cam gần như trùng và bàn phím trông như một màu. */
+function palOk(hexes){
+  const bg = hex2rgb(pickBg(hexes)), CH = hueDirHex(CHROMA_HEX);
+  const rgb = hexes.map(hex2rgb);
+  for (let i = 0; i < hexes.length; i++){
+    if (Math.hypot(...rgb[i].map((v, k) => v - bg[k])) < 120) return false;
+    if (hueGap(hueDirHex(hexes[i]), CH) < HUE_TOL * 1.5) return false;
+    for (let j = i + 1; j < hexes.length; j++)
+      if (Math.hypot(...rgb[i].map((v, k) => v - rgb[j][k])) < 70) return false;
+  }
+  return true;
+}
+
+let genScheme = '';
+function genPalette(){
+  for (let t = 0; t < 600; t++){
+    const [nm, offs] = SCHEMES[Math.floor(Math.random() * SCHEMES.length)];
+    const h0 = Math.random() * 360, dark = Math.random() < 0.3;
+    // nền phím ám nhẹ sắc gốc: gần trắng ngà, hoặc gần đen có sắc
+    const base = dark ? hsl2hex(h0, rnd(20, 45), rnd(7, 14))
+                      : hsl2hex(h0, rnd(18, 42), rnd(90, 96));
+    const acc = offs.map(o => hsl2hex(h0 + o + rnd(-10, 10), rnd(78, 100),
+                                      dark ? rnd(48, 62) : rnd(38, 55)));
+    const hexes = [base, ...acc];
+    if (!palOk(hexes)) continue;
+    genScheme = nm + (dark ? ', nền tối' : ', nền sáng');
+    return hexes.map(h => `${autoName(h)} ${h}`);
+  }
+  genScheme = '(không trộn được bảng đạt chuẩn, dùng tạm bộ mặc định)';
+  return PALETTES['Đỏ – lục cổ điển'];
+}
+
 const PAL_SLOTS = [['base colour','Nền phím'],['accent A','Nhấn A'],['accent B','Nhấn B'],
                    ['accent C','Nhấn C'],['highlight colour','Điểm xuyết']];
 const PAL_DEFAULT = ['#F7E6C4','#E01B24','#0A8F3C','#F2B705','#1FA8E8'];
 let customPal = PAL_DEFAULT.slice(), customPalName = PAL_SLOTS.map(() => '');
 
-/* Năm màu đang dùng, dạng "tên #HEX" — hoặc null nghĩa là để model tự chọn. */
+/* ── hoán vai màu ────────────────────────────────────────────────────────────
+   Cùng năm màu mà đổi chỗ vai trò là ra bàn phím trông khác hẳn: bộ Giáng sinh
+   với Shift đỏ–Enter lục, và chính bộ đó với Shift lục–Enter vàng kim, không
+   nhìn ra là một bảng màu. Rẻ hơn hẳn việc nghĩ thêm bảng mới, mà vẫn giữ
+   nguyên tính hài hoà đã có sẵn trong bộ đó.
+   Chỉ bốn ô NHẤN hoán chỗ, ô nền phím ghim — lý do ở chú thích trong
+   curPalette(). Bốn ô cho 24 thứ tự, nhân với 6 phương án đặt nhấn và 7 phương
+   án phổ màu là quá đủ để không lặp lại. */
+let roleMap = [1, 2, 3, 4];                     // thứ tự bốn ô NHẤN; ô nền ghim
+const rollRoles = () => {
+  const idx = [1, 2, 3, 4];
+  for (let i = 3; i > 0; i--){ const j = Math.floor(Math.random() * (i+1));
+                               [idx[i], idx[j]] = [idx[j], idx[i]]; }
+  roleMap = idx;
+};
+const resetRoles = () => { roleMap = [1, 2, 3, 4]; };
+
+/* Bảng màu đang gieo, cho hai chế độ "gieo ngẫu nhiên" và "sinh bảng mới".
+   Giữ lại thay vì gieo mỗi lần đọc: aiRebuild() gọi curPalette() nhiều lần cho
+   một lượt dựng, gieo tại chỗ thì mỗi lần đọc ra một bảng khác và ô xem trước
+   không khớp với prompt. */
+let rolledPal = null;
+const palMode = () => $('aiPal').value;
+function rollPalette(){
+  const v = palMode();
+  if (v === '__random'){
+    const ns = Object.keys(PALETTES);
+    rolledPal = PALETTES[ns[Math.floor(Math.random() * ns.length)]];
+  } else if (v === '__gen'){
+    rolledPal = genPalette();
+  } else rolledPal = null;
+}
+
+/* Năm màu đang dùng, dạng "tên #HEX" — hoặc null nghĩa là để model tự chọn.
+   Hoán vai áp dụng ở đúng một chỗ này, sau khi đã biết bảng là bảng nào, nên
+   mọi đường — prompt, ô xem trước, lời cảnh báo — đều thấy cùng một thứ tự. */
 function curPalette(themeName){
-  const v = $('aiPal').value;
+  const v = palMode();
+  let pal;
   if (v === '__custom')
-    return customPal.map((h,i) => `${customPalName[i].trim() || autoName(h)} ${h}`);
-  if (PALETTES[v]) return PALETTES[v];
-  const t = THEMES[themeName];
-  return t ? [t.base, t.a, t.b, t.c, t.hi] : null;
+    pal = customPal.map((h,i) => `${customPalName[i].trim() || autoName(h)} ${h}`);
+  else if (v === '__random' || v === '__gen'){
+    if (!rolledPal) rollPalette();
+    pal = rolledPal;
+  }
+  else if (PALETTES[v]) pal = PALETTES[v];
+  else { const t = THEMES[themeName]; pal = t ? [t.base, t.a, t.b, t.c, t.hi] : null; }
+  if (!pal) return null;
+  /* Ô NỀN PHÍM ghim, chỉ bốn ô nhấn hoán chỗ. Người soạn bộ màu đã chọn sẵn
+     một màu yên cho nền — kem, ngà, trắng sữa, than đen — và đó là màu phủ
+     phần lớn bàn phím; thả cho nó hoán thì ảnh nào cũng có nguy cơ thành một
+     mảng chói.
+     Hai luật chặn theo độ sáng rồi theo độ bão hoà đều thử và đều hở: "ba màu
+     sáng nhất" lọt lime chói (sáng 183), "hai màu yên nhất" lọt icy blue vì
+     bộ "Đỏ – lục cổ điển" vốn chỉ có ĐÚNG MỘT màu yên. Không có ngưỡng nào
+     cứu được, vì thứ cần đo là "màu này có hợp làm nền không" chứ không phải
+     một con số — mà cái đó thì bộ màu đã trả lời sẵn ở ô số 0.
+     Muốn bàn phím nền màu chói thì đã có phương án "đảo sáng–tối" của trục
+     nhấn màu; đó là lựa chọn có chủ đích, không phải chuyện gieo trúng. */
+  return [pal[0], ...roleMap.map(i => pal[i])];
 }
 
 function buildPrompt(name){
@@ -3031,7 +3187,7 @@ rows use caps of the SAME height and the vertical gaps between rows are equal.
 COLOUR PLACEMENT: ${wrap(ax('accent'), '')}
 
 PALETTE SPREAD: ${wrap(ax('spread'), '')}
-
+${VARIETY[varietyMode()][1] ? '\n' + wrap(VARIETY[varietyMode()][1], '') + '\n' : ''}
 DECORATION: ${wrap(ax('orn'), '')}
 ${wrap(ax('glyph'), '')}
 ${wrap('The spacebar carries ' + ax('space') + '.', '')}
@@ -3380,7 +3536,7 @@ WHAT TO PAINT — only the surface of the caps changes:
 COLOUR PLACEMENT: ${wrap(ax('accent'), '')}
 
 PALETTE SPREAD: ${wrap(ax('spread'), '')}
-
+${VARIETY[varietyMode()][1] ? '\n' + wrap(VARIETY[varietyMode()][1], '') + '\n' : ''}
 DECORATION: ${wrap(ax('orn'), '')}
 ${wrap(ax('glyph'), '')}
 ${wrap('The spacebar carries ' + ax('space') + '.', '')}
@@ -3501,13 +3657,16 @@ function palRender(themeName){
     : [];
 
   const note = $('aiPalNote');
+  /* Bảng tự trộn thì nói rõ lược đồ đã dùng — bảng máy trộn mà không giải
+     thích gì thì người dùng không có cách nào biết nên gieo lại hay giữ. */
+  const genNote = palMode() === '__gen' ? `Bảng tự trộn theo lược đồ ${genScheme}. ` : '';
   note.textContent = clash.length
     ? '⚠ ' + clash.map(([n, h]) => `${n} ${h}`).join(' · ') +
       ` trùng sắc với nền khoá màu ${CHROMA_HEX} — phím mang màu này sẽ bị nuốt mất hẳn khi tách nền. ` +
       'Đổi bảng màu, hoặc chuyển "Vòng dấu / nền" sang lựa chọn khác.'
     : warn.length
     ? '⚠ ' + warn.join(' · ') + '. Dưới 90 là máy dò bắt đầu hỏng, dưới 40 thì mất hẳn phím.'
-    : 'Cả năm màu đều lệch nền #7C7C7C ≥ 90 — an toàn cho bước dò phím. Số bên cạnh ô màu là khoảng cách RGB tới nền.';
+    : genNote + 'Cả năm màu đều lệch nền #7C7C7C ≥ 90 — an toàn cho bước dò phím. Số bên cạnh ô màu là khoảng cách RGB tới nền.';
   note.style.color = (warn.length || clash.length) ? 'var(--danger)' : '';
 }
 
@@ -3518,6 +3677,8 @@ function aiInit(){
   sel.value = localStorage.getItem(LS('theme')) || 'Christmas';
   const ps = $('aiPal');
   ps.add(new Option('Theo chủ đề', '__theme'));
+  ps.add(new Option('Gieo ngẫu nhiên trong 12 bảng', '__random'));
+  ps.add(new Option('Sinh bảng màu mới mỗi lần gieo', '__gen'));
   Object.keys(PALETTES).forEach(n => ps.add(new Option(n, n)));
   ps.add(new Option('Tự chọn…', '__custom'));
   ps.value = localStorage.getItem(LS('pal')) || '__theme';
@@ -3537,7 +3698,8 @@ function aiInit(){
   palBuildEdit();
   $('aiProv').value = localStorage.getItem(LS('prov')) || 'google';
   $('aiVar').value  = localStorage.getItem(LS('var'))  || 'base';
-  if ($('aiVar').value === 'rand') rollVariant();
+  $('aiVariety').value = localStorage.getItem(LS('variety')) || 'flat';
+  if ($('aiVar').value === 'base') rollPalette(); else rollVariant();
   aiApplyProvider();
   aiRebuild();
 }
@@ -3580,9 +3742,18 @@ function aiRebuild(){
   }[guideMode()];
   $('aiCustomRow').style.display = $('aiTheme').value === '__custom' ? '' : 'none';
   $('aiVarNote').textContent = $('aiVar').value === 'base'
-    ? 'Bố cục y hệt hai ảnh mẫu. Chọn “Ngẫu nhiên” hoặc bấm nút gieo để đổi chỗ đặt màu, ' +
-      'chỗ đặt hoạ tiết, glyph và dáng phím — phần ràng buộc kỹ thuật giữ nguyên.'
-    : variantLabel();
+    ? 'Bố cục y hệt hai ảnh mẫu — mọi lần sinh sẽ ra CÙNG chỗ đặt màu. Chọn “Ngẫu nhiên” ' +
+      'hoặc “Gieo lại mỗi lần sinh” để đổi chỗ đặt màu, vai trò màu, hoạ tiết, glyph và ' +
+      'dáng phím — phần ràng buộc kỹ thuật giữ nguyên.'
+    : ($('aiVar').value === 'each' ? 'Mỗi lần bấm “Tạo ảnh” sẽ gieo lại rồi mới gửi. Lượt này: ' : '')
+      + variantLabel();
+  $('aiVarietyNote').textContent = {
+    flat: 'Mỗi nhóm phím một màu — đây là lý do ba phím trơn góc trên phải luôn giống nhau ' +
+          'và mọi phím chữ cùng một màu. Đổi sang “Vừa” hoặc “Cao” để phá nhóm.',
+    mid:  'Phá nhóm vừa phải: không quá hai phím liền nhau cùng màu, bàn phím vẫn đọc ra bố cục.',
+    high: 'Tô từng phím, hai phím kề nhau không được cùng màu, cả năm màu đều phải dùng tới. ' +
+          'Đa dạng nhất nhưng bố cục nhấn màu chỉ còn là gợi ý.',
+  }[varietyMode()];
   palRender(aiThemeName());
   $('aiPrompt').value = skin ? buildSkinPrompt(aiThemeName()) : buildPrompt(aiThemeName());
 }
@@ -3610,17 +3781,25 @@ $('aiTplFile').onchange = e => {
 };
 
 $('aiPal').onchange = () => {
-  localStorage.setItem(LS('pal'), $('aiPal').value); aiRebuild();
+  localStorage.setItem(LS('pal'), $('aiPal').value); rollPalette(); aiRebuild();
 };
-/* Gieo màu: lấy đại một bộ dựng sẵn khác bộ đang chọn. */
+$('aiVariety').onchange = () => {
+  localStorage.setItem(LS('variety'), $('aiVariety').value); aiRebuild();
+};
+/* Gieo màu: ở hai chế độ gieo thì gieo lại NGAY TRONG chế độ đó (bốc bộ khác,
+   hoặc trộn bảng mới) — nhảy sang một bộ dựng sẵn là tự thoát khỏi chế độ mà
+   người dùng vừa chọn. Ngoài hai chế độ đó thì giữ hành vi cũ. */
 $('aiPalDice').onclick = () => {
-  const names = Object.keys(PALETTES).filter(n => n !== $('aiPal').value);
+  const v = palMode();
+  if (v === '__random' || v === '__gen'){ rollPalette(); rollRoles(); aiRebuild(); return; }
+  const names = Object.keys(PALETTES).filter(n => n !== v);
   $('aiPal').value = names[Math.floor(Math.random() * names.length)];
   $('aiPal').onchange();
 };
 
 $('aiVar').onchange = () => {
-  if ($('aiVar').value === 'base') variant = baseVariant(); else rollVariant();
+  if ($('aiVar').value === 'base'){ variant = baseVariant(); resetRoles(); rollPalette(); }
+  else rollVariant();
   localStorage.setItem(LS('var'), $('aiVar').value);
   aiRebuild();
 };
@@ -3698,6 +3877,11 @@ async function genOpenAI(key, model, size, base, prompt){
 }
 
 $('aiGo').onclick = async () => {
+  /* "Gieo lại mỗi lần sinh": gieo TRƯỚC khi đọc ô prompt, và dựng lại ô đó,
+     để thứ gửi đi đúng bằng thứ người dùng đang nhìn thấy. Người dùng có sửa
+     tay trong ô prompt thì lượt gieo này ghi đè — đó là cái giá của chế độ
+     này, nên nó không phải mặc định. */
+  if ($('aiVar').value === 'each'){ rollVariant(); aiRebuild(); }
   const prov = $('aiProv').value, key = $('aiKey').value.trim();
   const model = $('aiModel').value.trim(), size = $('aiSize').value.trim();
   const extra = $('aiExtra').value.trim(), prompt = $('aiPrompt').value.trim();
