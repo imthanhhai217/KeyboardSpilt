@@ -539,6 +539,20 @@ function paintSource(im){
    giá trị này — hai nơi lệch nhau một đơn vị là phép nhận diện đó câm. */
 const CHROMA_FILL = [124, 124, 124];
 
+/* HƯỚNG MÀU: RGB chia cho kênh mạnh nhất — giữ sắc, bỏ độ sáng. Hai màu cùng
+   hướng thì chỉ khác nhau ở chỗ sáng/tối, nên bóng đổ trên nền vẫn trùng
+   hướng với nền được chiếu sáng đầy đủ.
+
+   HUE_TOL là bán kính "coi như cùng một màu" của máy khoá nền. Ba nơi phải
+   dùng CHUNG một con số: máy khoá (dechromaSource), lời cảnh báo bảng màu, và
+   prompt gửi cho model. Lệch nhau thì web hứa một đằng, máy làm một nẻo. */
+const CHROMA_HEX = '#FF00FF';
+const HUE_TOL = 0.42;
+const hueDir = (r, g, b) => { const m = Math.max(1, r, g, b); return [r/m, g/m, b/m]; };
+const hueDirHex = h => hueDir(parseInt(h.substr(1,2),16),
+                              parseInt(h.substr(3,2),16), parseInt(h.substr(5,2),16));
+const hueGap = (p, q) => Math.hypot(p[0]-q[0], p[1]-q[1], p[2]-q[2]);
+
 function dechromaSource(){
   const w = W(), h = H();
   const id = sctx.getImageData(0, 0, w, h), d = id.data;
@@ -647,8 +661,29 @@ function dechromaSource(){
      (vn trải liên tục 0→0.77, chồng lên 0.25). Tách bằng KHÔNG GIAN: chỉ pixel
      nằm trong vùng pha — sát nền — mới bị đụng tới; lòng phím dù màu gì cũng
      để nguyên. */
+  /* Điều kiện thứ hai: SẮC PHẢI TRÙNG SẮC CỦA CHÍNH NỀN ĐANG ĐO ĐƯỢC, không
+     phải "thuộc họ magenta". Thiếu nó thì cả bảng màu tím bị xoá sạch: keycap
+     electric violet #7B2FF7 (Halloween, Cyberpunk) chấm 0.62 — vượt ngưỡng
+     0.6 — nên bị sơn xám nguyên phím. Đo thật trên bàn phím violet nền
+     magenta: 0 phím, cả ảnh thành một mảng xám.
+
+     Gốc sai là khoá màu phải khoá ĐÚNG MỘT MÀU (nền quay xanh thì khoá đúng
+     sắc xanh đó), còn ở đây lại khoá cả một họ màu. So bằng HƯỚNG MÀU — RGB
+     chia cho kênh mạnh nhất — nên bóng đổ vẫn trùng sắc với nền sáng và tiên
+     đề "bóng magenta vẫn là nền" giữ nguyên.
+
+     Ngưỡng 0.42 đo trên ba ảnh: pixel nền thật (kể cả dải pha ở mép phím)
+     p99.9 ≤ 0.1 với nền hồng sen, ≤ 0.38 với nền #FF00FF; mặt phím violet nằm
+     gọn 0.50-0.56. Khoảng trống giữa hai đám rộng, không cần tinh chỉnh. Pixel
+     mép rơi khỏi isBg vẫn nằm trong `zone` bên dưới nên được kéo màu và pha,
+     chứ không bị bỏ rơi. */
+  const BGDIR = hueDir(bc[0], bc[1], bc[2]);
   const isBg = new Uint8Array(N);
-  for (let i2 = 0; i2 < N; i2++) isBg[i2] = vnA[i2] >= 0.6 ? 1 : 0;
+  for (let i2 = 0; i2 < N; i2++){
+    if (vnA[i2] < 0.6) continue;
+    const p = i2*4;
+    isBg[i2] = hueGap(hueDir(d[p], d[p+1], d[p+2]), BGDIR) <= HUE_TOL ? 1 : 0;
+  }
   // vùng pha = nở isBg ra 4px
   let zone = Uint8Array.from(isBg);
   /* 6 lượt nở, không phải 4: mép model vẽ mềm hơn mép tổng hợp, đo trên ảnh
@@ -3138,7 +3173,15 @@ image after the cap positions themselves.
    vốn đã bắt giữ nguyên và model vốn đã có mọi lý do để giữ. Đúng nguyên lý
    phông xanh của điện ảnh.
    Bóng đổ đổ lên nền magenta thì thành magenta TỐI — vẫn magenta, vẫn bị loại
-   khỏi phím. Đo trên ảnh có bóng: khoá nền lệch 0.3px, máy dò cũ lệch 6.6px. */
+   khỏi phím. Đo trên ảnh có bóng: khoá nền lệch 0.3px, máy dò cũ lệch 6.6px.
+
+   Điều cấm nêu ĐÚNG MỘT MÀU, không nêu cả họ màu. Bản trước cấm luôn "magenta,
+   pink, fuchsia, violet" trên phím — mà theme Halloween lại có accent B là
+   electric violet #7B2FF7, nên prompt tự cãi nhau: dòng cấm violet nằm cách
+   dòng gán violet cho phím đúng hai chục dòng. Cấm rộng như thế vừa sai vừa
+   thừa: đo bằng chính thước của máy khoá, violet cách nền 0.54 — ngoài bán
+   kính 0.42 rất xa — và bàn phím violet cắt ra đủ 33 phím, màu giữ nguyên
+   #7B2FF7 không lệch một đơn vị. */
 const CHROMA_BLOCK = `
 THE BACKGROUND IS A CHROMA KEY. The flat magenta behind and between the caps is
 not a design choice — it is a matte colour that a later automated step keys out
@@ -3148,10 +3191,12 @@ to separate the caps. Treat it the way a film set treats a green screen.
   texture, no darkening near a cap, no lighting on it at all.
 - Do not restyle it, do not "improve" it, do not swap it for a tasteful colour,
   do not put a surface, panel, tray, mat or table under the caps.
-- Magenta belongs to the background and to nothing else. Do not use magenta,
-  pink, fuchsia or violet on a cap, in an ornament, in a glyph or in the
-  artwork — a magenta pixel inside a cap will be keyed out and punch a hole in
-  that cap.
+- What is forbidden is THIS magenta itself, not a family of colours. Do not
+  paint any cap, ornament or glyph in the background's own magenta or in a
+  shade a hair away from it — such a pixel is keyed out and punches a hole in
+  that cap. Purples, violets and pinks that clearly read as their own colour
+  survive the key untouched; where the palette below calls for one, paint it
+  exactly as specified.
 - Nothing may spill onto it: no drop shadow, no contact shadow, no glow, no
   bloom, no reflection, no coloured haze, no soft fringe. Every cap's colour
   stops dead at its own edge, and the magenta runs clean right up to that edge.
@@ -3441,10 +3486,29 @@ function palRender(themeName){
     prev.append(w);
     if (d < 90) warn.push(`${PAL_SLOTS[i][1]} chỉ lệch nền ${d}`);
   });
-  $('aiPalNote').textContent = warn.length
+
+  /* Đụng độ với KHOÁ MÀU là phép kiểm khác hẳn phép kiểm lệch nền ở trên, và
+     chỉ có nghĩa khi đang bật nền magenta. Màu nào trùng SẮC với nền khoá thì
+     máy khoá nuốt nguyên phím — không phải mờ đi hay lệch màu, mà mất hẳn.
+     Đo trên 15 theme thì chỉ 3 màu dính (orchid của Sakura, hai màu của
+     Candy); tím/hồng còn lại đều nằm ngoài bán kính và cắt ra nguyên vẹn.
+     Không có cách nào vá ở khâu ảnh — hai màu trùng sắc thì không thước nào
+     tách nổi — nên báo để người dùng đổi bảng màu hoặc tắt nền khoá màu. */
+  const clash = chromaOn()
+    ? pal.map((s, i) => [PAL_SLOTS[i][1], palHex(s),
+                         hueGap(hueDirHex(palHex(s)), hueDirHex(CHROMA_HEX))])
+         .filter(([, , g]) => g <= HUE_TOL)
+    : [];
+
+  const note = $('aiPalNote');
+  note.textContent = clash.length
+    ? '⚠ ' + clash.map(([n, h]) => `${n} ${h}`).join(' · ') +
+      ` trùng sắc với nền khoá màu ${CHROMA_HEX} — phím mang màu này sẽ bị nuốt mất hẳn khi tách nền. ` +
+      'Đổi bảng màu, hoặc chuyển "Vòng dấu / nền" sang lựa chọn khác.'
+    : warn.length
     ? '⚠ ' + warn.join(' · ') + '. Dưới 90 là máy dò bắt đầu hỏng, dưới 40 thì mất hẳn phím.'
     : 'Cả năm màu đều lệch nền #7C7C7C ≥ 90 — an toàn cho bước dò phím. Số bên cạnh ô màu là khoảng cách RGB tới nền.';
-  $('aiPalNote').style.color = warn.length ? 'var(--danger)' : '';
+  note.style.color = (warn.length || clash.length) ? 'var(--danger)' : '';
 }
 
 function aiInit(){

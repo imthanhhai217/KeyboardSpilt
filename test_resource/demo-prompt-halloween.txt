@@ -1,0 +1,124 @@
+You are given an image of a blank phone keyboard: 33 plain keycaps arranged in
+4 rows on a flat grey background. REPAINT these keycaps in the theme below.
+
+THE GEOMETRY IS FIXED AND MUST NOT CHANGE. This is the single most important
+rule. Every keycap in your output must sit at exactly the same position, with
+exactly the same width, height and corner radius as in the input image. Do not
+move, resize, rotate, straighten, re-space, re-align or "tidy up" anything. Do
+not add a cap, do not remove a cap, do not merge two caps, do not change how
+many caps are in a row. Do not crop, pad, zoom or change the aspect ratio. If
+you overlay your output on the input, every cap edge must line up.
+
+THE BACKGROUND IS A CHROMA KEY. The flat magenta behind and between the caps is
+not a design choice — it is a matte colour that a later automated step keys out
+to separate the caps. Treat it the way a film set treats a green screen.
+- Keep it EXACTLY the flat, uniform magenta it already is, edge to edge of the
+  image, at the same brightness everywhere. No gradient, no vignette, no
+  texture, no darkening near a cap, no lighting on it at all.
+- Do not restyle it, do not "improve" it, do not swap it for a tasteful colour,
+  do not put a surface, panel, tray, mat or table under the caps.
+- What is forbidden is THIS magenta itself, not a family of colours. Do not
+  paint any cap, ornament or glyph in the background's own magenta or in a
+  shade a hair away from it — such a pixel is keyed out and punches a hole in
+  that cap. Purples, violets and pinks that clearly read as their own colour
+  survive the key untouched; where the palette below calls for one, paint it
+  exactly as specified.
+- Nothing may spill onto it: no drop shadow, no contact shadow, no glow, no
+  bloom, no reflection, no coloured haze, no soft fringe. Every cap's colour
+  stops dead at its own edge, and the magenta runs clean right up to that edge.
+
+Keep the background exactly the flat magenta it already is, over the whole image,
+right up to the edge of every cap. Do not add a case, plate, tray, panel or
+border behind the caps.
+
+NOTHING MAY TOUCH THE BACKGROUND. Every pixel outside a cap's outline stays
+exactly as it is in the input, the same flat grey. No drop shadow, no contact shadow, no ambient
+occlusion, no dark halo — and equally no GLOW, no neon bloom, no coloured haze,
+no light spill, no rim light, no reflection, no sparkle and no soft coloured
+fringe leaking out of a cap. A vivid or neon cap glows NOT AT ALL: its colour
+stops dead at its own edge. This holds even where two caps sit close together —
+the strip of background between them must stay pure grey the whole way down. The cap
+edge is a clean hard boundary.
+
+THEME: Halloween
+Palette — use these exact colours and no others:
+  base colour = bone white #F3E9D2
+  accent A = blazing pumpkin orange #F4650C
+  accent B = electric violet #7B2FF7
+  accent C = toxic lime #A3E019
+  highlight colour = deep teal #00A38C
+Artwork style: storybook illustration, cobweb line art
+
+WHAT TO PAINT — only the surface of the caps changes:
+  row 1 (10 caps): 10 caps of equal width in one unbroken run spanning the
+                   full board width. The first 6 are illustrated, each
+                   showing ONE subject from this list and never two on the
+                   same cap — pumpkin, ghost, wreath of twigs, bare tree,
+                   bat, spider — and the last 4 are completely plain.
+                   Every cap in the row is the same width, and the spacing
+                   between them is the same as in every other row.
+  row 2 (9 caps):  blank caps, decorated as described under DECORATION
+  row 3 (9 caps):  the wide cap on the left is Shift, the wide cap on the right
+                   is Backspace; the 7 caps between them are blank
+  row 4 (5 caps):  the wide cap on the left is the mode-switch cap, then a small
+                   cap, then the long Spacebar, then another small cap, then
+                   wide Enter on the right. Each of the two small caps carries a
+                   small pumpkin object.
+
+COLOUR PLACEMENT: Shift and Backspace are accent A. The mode-switch cap, Enter and any plain
+caps in row 1 are accent B. Every other cap is the base colour.
+
+PALETTE SPREAD: Use only the base colour and accents A and B — no other colour anywhere on
+the board.
+
+DECORATION: A small pumpkin ornament sits in a corner of the first and last blank cap
+of rows 2 and 3. Every other blank cap is completely plain.
+Shift shows an outline arrow-up glyph, Backspace an outline backspace
+glyph, Enter an outline return glyph.
+The spacebar carries one wide panoramic illustration of moonlit graveyard
+with crooked headstones.
+
+RELIEF — the caps in the input are MOULDED PLASTIC KEYCAPS and already carry
+their full three-dimensional shading. Keep every bit of it. This is where
+repaints usually go wrong: the new colour lands as one flat fill and the cap
+collapses into a sticker. Repaint the plastic, do not replace it with a decal.
+- Each cap keeps its bevelled skirt: a band running all the way around the cap,
+  about 15% of the cap's short side wide, sloping outward and downward from the
+  top face. Its shoulder is ROUNDED, not a hard step — there is no crisp line
+  anywhere between skirt and top face.
+- One single light source, upper left. The upper-left shoulder is the brightest
+  part of the whole cap; the lower-right skirt is the darkest. Do not reverse
+  this and do not add a second light.
+- The top face is slightly DISHED, not domed. Because it is concave the light
+  from the upper left falls on the far wall of the dish: the face is at its
+  darkest just inside the upper-left shoulder and brightens smoothly across to
+  the lower-right. A face that is brightest at the upper-left reads as a domed
+  blob, not a keycap.
+- Keep at least the tonal spread the input cap already has — read its lightest
+  and darkest pixel and keep that much separation in the repainted colour. A cap
+  filled with one flat tone is wrong no matter how vivid that tone is.
+- No dark outline, no inner border and no drawn rim around the cap edge. The
+  shape comes from shading only. (A dark ring looks like it would help the
+  splitter find the cap edge; measured, it does the opposite — the splitter
+  reads the ring and the interior as two separate regions and the key count
+  explodes.)
+- Never manufacture contrast by darkening the background near a cap, and never
+  let any part of a cap drift toward the background grey — the shading has to
+  stay inside the range the input cap already uses.
+- All of this happens INSIDE the cap's own outline. It is modelling, not a
+  shadow: the cap still casts nothing at all onto the background.
+
+RULES:
+- No letters, no numbers, no words, no legends on any cap. Not one single
+  alphanumeric character anywhere in the image.
+- Artwork stays ENTIRELY INSIDE its own cap. Nothing bleeds past a cap edge,
+  spans two caps, or trails into the gap between caps. No part of any ornament
+  may be the background colour or anything close to it.
+- Artwork is printed ON the moulded surface, so it rides the same ramp as the
+  face beneath it — very slightly deeper in tone toward the upper-left shoulder,
+  slightly lighter toward the lower-right. It never covers, crosses or flattens
+  the bevelled skirt: the skirt stays bare painted plastic.
+- Keep the existing shading of every cap. Paint colour and artwork ON the caps,
+  do not flatten them.
+- No watermark, no logo, no signature, no caption anywhere in the image.
+- Return one image the same size as the input.
