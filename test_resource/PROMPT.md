@@ -333,6 +333,35 @@ một chút là bắt đầu rủi ro, nên đã đổi sang `vivid plum magenta
 Tím là hue khó nhất: mọi biến thể "mận thẫm" thử qua đều rơi vào khoảng 99–119,
 phải đẩy hẳn sang tươi mới vượt 120.
 
+### Tím và nền khoá màu — hai phép kiểm khác nhau
+
+Khoảng cách nền ở bảng trên đo tới nền xám `#7C7C7C`, dùng cho **bước dò phím**.
+Khi bật nền khoá màu (`--bg '#FF00FF'`) thì có thêm một phép kiểm thứ hai, độc
+lập hẳn: màu phím có **trùng SẮC** với magenta không. Trùng sắc thì máy khoá
+nuốt nguyên phím — không phải nhạt đi hay lệch màu, mà mất hẳn.
+
+Thước là khoảng cách giữa hai *hướng màu* (RGB chia cho kênh mạnh nhất, nên bỏ
+được độ sáng), bán kính 0.42. Đo hết 15 theme và 12 bảng dựng sẵn:
+
+| màu | khoảng cách sắc | kết luận |
+|---|---|---|
+| `electric violet #7B2FF7` (Halloween, Neon đêm) | 0.54 | an toàn |
+| `strawberry pink #FF4D8D` (Candy) | 0.54 | an toàn |
+| `hot pink #FF2E88`, `magenta nebula #FF3EA5` | 0.50 / 0.43 | an toàn, sát mép |
+| `vivid plum magenta #C41BA8` (Tím mận – vàng) | 0.20 | **bị nuốt** |
+| `vivid orchid #B31CC4` (Sakura, Tím mận – vàng) | 0.17 | **bị nuốt** |
+
+Ba màu cuối không vá được ở khâu ảnh — hai màu trùng sắc thì không thước nào
+tách nổi, đúng như phông xanh không quay được diễn viên mặc áo xanh. Web tự dò
+và báo đỏ ngay dưới ô bảng màu khi gặp; cách xử lý là đổi bảng màu hoặc tắt nền
+khoá màu.
+
+Đây cũng là chỗ bản trước sai theo hướng ngược lại: prompt cấm luôn cả họ
+"magenta, pink, fuchsia, violet" trên phím, trong khi Halloween lại có accent B
+là `electric violet #7B2FF7` — prompt tự cãi nhau. Cấm rộng vừa sai vừa thừa:
+bàn phím violet nền magenta cắt ra đủ 33 phím, màu giữ nguyên `#7B2FF7` không
+lệch một đơn vị. Điều cấm giờ nêu đúng một màu — chính cái magenta của nền.
+
 ---
 
 ## Vì sao có mấy ràng buộc đó
