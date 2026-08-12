@@ -69,6 +69,18 @@ const OUT   = arg('out', path.join(__dirname,
 const CHROME = process.env.CHROME_PATH ||
   '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 
+/* NỀN MÀ MÁY DÒ SẼ THẤY, không phải nền vẽ ra ảnh. Hai thứ này khác nhau đúng
+   một trường hợp và trường hợp đó lại là mặc định của quy trình: nền khoá màu.
+   Ảnh vẽ ra nền magenta, nhưng web thay magenta bằng xám #7C7C7C ngay lúc nạp,
+   nên mọi phép đo "phím cách nền bao xa" phải đo với XÁM.
+   Trước đây đo với magenta: magenta cách mọi màu phím rất xa nên dải đổ bóng
+   được nới tới 20.6:1, phím tối đi 95% vẫn "an toàn". Đo lại trên ảnh sau khi
+   tách nền thì ruột phím chỉ còn cách nền 40-90 (ngưỡng hỏng 90) và máy dò đọc
+   rìa sáng là phím còn ruột là nền — bàn phím 33 phím dò ra 92. */
+const isChroma = h => { const [r, g, b] = [1,3,5].map(i => parseInt(h.slice(i,i+2),16));
+  const lo = Math.min(r, b); return (lo - g) / Math.max(1, lo) >= 0.5; };
+const DETECT_BG = isChroma(BG) ? '#7C7C7C' : BG;
+
 const geo = JSON.parse(fs.readFileSync(GEO, 'utf8'));
 const HEIGHT = Math.round(WIDTH / geo.aspect);
 
@@ -77,7 +89,7 @@ const HEIGHT = Math.round(WIDTH / geo.aspect);
   const pg = await browser.newPage();
   await pg.goto('about:blank');
 
-  const draw = await pg.evaluate((geo, W, H, bg, cap, edge, withMap, style, skirt, minDist, guide, guideW) => {
+  const draw = await pg.evaluate((geo, W, H, bg, cap, edge, withMap, style, skirt, minDist, guide, guideW, detectBg) => {
     const hex2rgb = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
 
     /* ── đổ khối keycap phím cơ ────────────────────────────────────────────
@@ -198,9 +210,15 @@ const HEIGHT = Math.round(WIDTH / geo.aspect);
         if (edge) { cx.lineWidth = Math.max(1, W / 800); cx.strokeStyle = edge; cx.stroke(); }
       }
     } else {
-      const BGc = hex2rgb(bg), CAPc = hex2rgb(cap);
-      const dist = k => Math.hypot(CAPc[0]*k-BGc[0], CAPc[1]*k-BGc[1], CAPc[2]*k-BGc[2]);
-      let lo = 1; while (lo > 0.05 && dist(lo - 0.01) >= minDist) lo -= 0.01;
+      const BGc = hex2rgb(bg), CAPc = hex2rgb(cap), DBGc = hex2rgb(detectBg);
+      // dải đổ bóng chặn bởi nền MÁY DÒ SẼ THẤY, xem chú thích ở DETECT_BG
+      const dist = k => Math.hypot(CAPc[0]*k-DBGc[0], CAPc[1]*k-DBGc[1], CAPc[2]*k-DBGc[2]);
+      /* Sàn 0.45 là giới hạn VẬT LÝ, không phải giới hạn máy dò: chân vát của
+         keycap thật tối hơn mặt phím chừng hai lần là cùng. Màu bão hoà như
+         cam có dư địa tới 20:1 so với nền, và nới hết cỡ thì chân vát xuống
+         gần đen — nhìn ra vật thể phát sáng chứ không ra cái phím, mà máy dò
+         cũng vỡ (đo: 67 phím thay vì 33) vì mặt và chân tách thành hai vùng. */
+      let lo = 1; while (lo > 0.45 && dist(lo - 0.01) >= minDist) lo -= 0.01;
       let hi = 1; while (hi < 2 && Math.max(CAPc[0],CAPc[1],CAPc[2]) * (hi + 0.01) <= 255) hi += 0.01;
       shadeKeycaps(cx, W, H, boxes, geo.radiusRatio, BGc, CAPc, skirt, minDist, lo, hi);
     }
@@ -220,7 +238,7 @@ const HEIGHT = Math.round(WIDTH / geo.aspect);
       map = cv.toDataURL('image/png');
     }
     return { frame, map };
-  }, geo, WIDTH, HEIGHT, BG, CAP, EDGE, has('map'), STYLE, SKIRT, MINDIST, GUIDE, GUIDEW);
+  }, geo, WIDTH, HEIGHT, BG, CAP, EDGE, has('map'), STYLE, SKIRT, MINDIST, GUIDE, GUIDEW, DETECT_BG);
 
   const save = (f, url) => fs.writeFileSync(f, Buffer.from(url.split(',')[1], 'base64'));
   save(OUT, draw.frame);
@@ -235,12 +253,13 @@ const HEIGHT = Math.round(WIDTH / geo.aspect);
        nền nên dải rất hẹp — in ra để biết trước phím sẽ nổi khối được tới đâu,
        thay vì chỉnh tham số mãi rồi đoán. */
     const h2 = h => [1,3,5].map(i => parseInt(h.slice(i,i+2),16));
-    const bg = h2(BG), cp = h2(CAP);
+    const bg = h2(DETECT_BG), cp = h2(CAP);
     const dist = k => Math.hypot(cp[0]*k-bg[0], cp[1]*k-bg[1], cp[2]*k-bg[2]);
-    let lo = 1; while (lo > 0.05 && dist(lo - 0.01) >= MINDIST) lo -= 0.01;
+    let lo = 1; while (lo > 0.45 && dist(lo - 0.01) >= MINDIST) lo -= 0.01;
     let hi = 1; while (hi < 2 && Math.max(cp[0],cp[1],cp[2]) * (hi + 0.01) <= 255) hi += 0.01;
     const ratio = lo > 0 ? hi / lo : Infinity;
     console.log(`dải sáng-tối dùng được: ×${lo.toFixed(2)} → ×${hi.toFixed(2)} = ${ratio.toFixed(1)} : 1` +
+                (DETECT_BG !== BG ? ` (đo với nền máy dò ${DETECT_BG}, không phải nền vẽ ${BG})` : '') +
                 (ratio < 1.6 ? '  ← hẹp, phím sẽ khó nổi khối (đổi sang màu đậm/bão hoà hơn)' : ''));
   }
   console.log(`ghi   ${OUT}${draw.map ? '\n      ' + OUT.replace(/\.png$/, '-map.png') : ''}`);
