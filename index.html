@@ -295,6 +295,14 @@
             <option value="high">Cao — tô từng phím, hai phím kề nhau khác màu</option>
           </select></div>
         <div class="row hint" id="aiVarietyNote"></div>
+        <div class="row"><span>Độ nổi khối</span>
+          <select id="aiRelief" style="flex:1">
+            <option value="flat">Phẳng — mảng màu, không đổ bóng</option>
+            <option value="low">Nhẹ — vát mép, chuyển sắc nhẹ trên mặt</option>
+            <option value="mid">Rõ — chân vát và mặt hơi lõm</option>
+            <option value="deep">Sâu — keycap phím cơ, chân vát cao</option>
+          </select></div>
+        <div class="row hint" id="aiReliefNote"></div>
         <div class="row"><label class="chk"><input type="checkbox" id="aiMural">
           Tranh liền phím — một bức trải qua nhiều phím</label></div>
         <div class="row" id="aiMuralRow"><span>Khối tranh</span>
@@ -1487,6 +1495,27 @@ const signature = boxes => {
    nằm trong hộp phím nào phải chính là màu đó. Ứng viên sai (màu khung, màu
    mặt phím) sẽ lệch hẳn — đây là thứ phân định được khi hai ứng viên cùng cho
    ra cấu trúc hàng đẹp như nhau. */
+/* VÀNH NGOÀI ẢNH LÀ NỀN — tiên đề, và là thứ duy nhất giết được lời giải LỘN
+   NGƯỢC. Lời giải lộn ngược lấy màu phím làm nền rồi dò mấy cái khe tối thành
+   phím; bgMismatch không bắt được vì phần ngoài hộp lúc đó cũng toàn màu phím
+   nên "khớp" hoàn hảo. Đo thật trên bàn phím kem có khối, nền #202020: máy
+   chọn nền = rgb(203,194,175) tức chính màu phím, ra 48 hộp ôm lấy khe, cả
+   hàng 2 dính thành một hộp.
+
+   Phạt MỀM chứ không lọc cứng: ảnh mà bàn phím tràn sát mép thì vành ngoài
+   chính là phím, lúc đó ứng viên đúng lại là cái ở xa vành — lọc cứng là giết
+   nhầm. Đo với cả hai vành (ngoài cùng, và vành trong khung viền nếu ảnh có
+   khung) rồi lấy cái gần nhất, nên ảnh có khung không bị phạt oan.
+   Trần 60 để phạt này không bao giờ áp đảo được điểm cấu trúc. */
+let RING_REF = [];
+function ringPenalty(c){
+  if (!RING_REF.length) return 0;
+  let best = Infinity;
+  for (const r of RING_REF)
+    best = Math.min(best, (Math.abs(r[0]-c[0]) + Math.abs(r[1]-c[1]) + Math.abs(r[2]-c[2])) / 3);
+  return Math.min(60, best * 0.5);
+}
+
 function bgMismatch(ctx, boxes, c){
   const { rgb, w, h } = ctx;
   const inBox = new Uint8Array(w*h);
@@ -1520,6 +1549,14 @@ async function autoDetect(tLow, minSide, onProg){
   // ước lượng màu nền phải làm trên ảnh CHƯA cắt — chỉ ở đó "vành ngoài" mới
   // có nghĩa; còn dò phím thì làm trên ảnh đã bỏ khung
   const cands = manualBg ? [{ c:manualBg, label:'chọn tay' }] : bgCandidates(SMALL);
+  /* Mốc cho ringPenalty, đo trên ảnh CHƯA cắt khung — cùng lý do như bgCandidates */
+  RING_REF = [];
+  if (!manualBg){
+    const [ft,, fl] = frameSides(SMALL), fi = Math.max(ft, fl);
+    const r0 = ringMedian(SMALL, 0.004); if (r0) RING_REF.push(r0);
+    if (fi > 1){ const r1 = ringMedian(SMALL, (fi + 3) / Math.min(SMALL.w, SMALL.h));
+                 if (r1) RING_REF.push(r1); }
+  }
   let best = null;
 
   const total = cands.length * UPS.length * DNS.length;
@@ -1558,7 +1595,7 @@ async function autoDetect(tLow, minSide, onProg){
       if (want && sig !== want) continue;      // đã biết cấu trúc thì chỉ nhận đúng nó
       const top = g.reduce((a, b) => b.sc > a.sc ? b : a);
       const boxes = detect(ctx, bgl, cand.c, top.up, top.dn, tLow, ms, top.rf, top.sp);
-      const penalty = bgMismatch(ctx, boxes, cand.c);
+      const penalty = bgMismatch(ctx, boxes, cand.c) + ringPenalty(cand.c);
       list.push({ freq:g.length, bg:cand, ...top, raw:top.sc, sc: top.sc - penalty, penalty });
     }
     if (list.length){
@@ -3016,6 +3053,74 @@ const VARIETY = {
 };
 const varietyMode = () => $('aiVariety').value;
 
+/* ── độ nổi khối ─────────────────────────────────────────────────────────────
+   Phím sinh ra trông phẳng, và đó không phải model làm biếng: phương án 0 của
+   trục "dáng phím" ghi thẳng "no bevel, no relief, no gloss and no shadow", mà
+   phương án 0 là mặc định. Cấm nổi khối như thế có lý do thật của nó — nhưng
+   lý do đó chữa được, và chữa xong thì nổi khối bao nhiêu cũng an toàn.
+
+   VÌ SAO NỔI KHỐI LÀM VỠ MÁY DÒ. Muốn nổi khối thì phải đổ bóng; đổ bóng kéo
+   màu phím TỐI ĐI, tức là kéo về phía nền xám. Đo tiết diện ngang một hàng
+   phím kem có khối trên nền #7C7C7C: rìa phím cách nền ≥ 90 nhưng RUỘT chỉ
+   còn 40-90, mà 90 là ngưỡng máy dò bắt đầu hỏng. Máy dò bèn đọc rìa sáng là
+   phím còn ruột là nền, mỗi phím vỡ thành mấy mảnh — 33 phím dò ra 92.
+
+   CHỮA BẰNG CÁCH CHỌN LẠI NỀN. Nền không phải hằng số thiêng liêng, nó chỉ là
+   giàn giáo để tách phím (xem chú thích ở pickBg). Nếu biết trước dải đổ bóng
+   thì đặt nền tránh hẳn ra khỏi dải đó. Đo trên ba bảng màu, biên an toàn của
+   màu tệ nhất:
+              nền cố định #7C7C7C   nền chọn theo độ nổi
+     phẳng          131                    204
+     nhẹ            104                    161
+     rõ              49  HỎNG              131
+     sâu             15  HỎNG              120
+   Nên `pickBg` giờ nhận cả dải: nó tránh không chỉ màu phím ở độ sáng danh
+   nghĩa mà cả hai đầu tối/sáng của màu đó. Bảng nào tối thì nền tự nhảy sang
+   sáng và ngược lại — cùng cái tự đảo chiều mà pickBg vốn đã làm.
+
+   Sàn 0.52 cho mức sâu nhất là giới hạn VẬT LÝ chứ không phải giới hạn máy dò:
+   chân vát keycap thật tối hơn mặt phím chừng hai lần là cùng. Thả cho tối hơn
+   nữa thì ra vật thể phát sáng chứ không ra cái phím — và đo trên khung tổng
+   hợp, phím cam đổ bóng xuống ×0.05 cho 67 phím thay vì 33 dù vẫn thừa khoảng
+   cách tới nền, vì mặt và chân tách hẳn thành hai vùng. */
+const RELIEF = {
+  flat: ['phẳng', [1, 1], ''],
+  low:  ['nhẹ',   [0.80, 1.04],
+    'a shallow chamfer running round the top edge and a gentle gradient across ' +
+    'the face, a little deeper in tone toward the lower edge. Low profile, ' +
+    'semi-matte.'],
+  mid:  ['rõ',    [0.66, 1.08],
+    'a clearly moulded cap: a bevelled skirt about a sixth of the cap height ' +
+    'running all the way round, a slightly dished top face, a soft highlight ' +
+    'along the upper shoulder, and the skirt a clear step deeper in tone than ' +
+    'the face.'],
+  deep: ['sâu',   [0.52, 1.12],
+    'a tall sculpted keycap seen slightly from above: a deep dished top, a tall ' +
+    'bevelled skirt taking about a fifth of the cap height, a crisp specular ' +
+    'highlight along the top shoulder, the skirt clearly darker than the face ' +
+    'and the lower skirt darker still. The cap reads as a solid moulded object, ' +
+    'not a sticker.'],
+};
+const reliefMode = () => ($('aiRelief') ? $('aiRelief').value : 'flat');
+const reliefRamp = () => RELIEF[reliefMode()][1];
+
+const reliefBlock = bgHex => reliefMode() === 'flat' ? '' : `
+RELIEF: every cap is a real moulded object, not a flat rounded rectangle —
+${RELIEF[reliefMode()][2]} One single light source for the whole board, from the
+upper left, identical on every cap, so all the caps read as one set under one
+lamp.
+- Every bit of that shading lives INSIDE the cap outline. Nothing is cast
+  outward: no drop shadow, no contact shadow, no ambient occlusion, no dark
+  halo, no glow and no reflection on the background between caps.
+- The darkest point of a cap — the foot of the skirt — must still read clearly
+  as cap. It may not drift toward the background ${bgHex}, and it may not go
+  darker than roughly half the cap's own colour. If a colour cannot be shaded
+  that deep without approaching the background, shade it less: keeping the cap
+  distinct from the background outranks the depth of the moulding.
+- The shading is a smooth ramp across the cap, never a hard band. A stripe at
+  background brightness cutting across a cap makes that cap read as two keys.
+`;
+
 /* ── tranh liền phím ─────────────────────────────────────────────────────────
    Bộ keycap thật hay có một bức tranh TRẢI QUA nhiều phím: ghép các phím lại
    thì thành một hình, tách ra thì mỗi phím là một mảnh. Trước đây công cụ cấm
@@ -3063,6 +3168,15 @@ out of it.
   rules: its own solid colour, its own artwork staying inside its own edge.
 `;
 };
+
+/* Phương án 0 của trục dáng phím ghi thẳng "no bevel, no relief" nên nó đá
+   nhau với núm độ nổi. Bốn phương án còn lại vốn đã tả khối nên chỉ được củng
+   cố thêm; chỉ phương án 0 phải nhường. Để nguyên là prompt tự cãi nhau —
+   đúng cái bẫy đã dính với màu violet của Halloween. */
+const RENDER0_RELIEF = 'phone-keyboard keys with a smooth top face and a clean ' +
+  'crisp edge, semi-matte finish';
+const axRender = () => (reliefMode() !== 'flat' && variant.render === 0)
+  ? RENDER0_RELIEF : AX.render[1][variant.render][1];
 
 const AX_KEYS = Object.keys(AX);
 const baseVariant = () => Object.fromEntries(AX_KEYS.map(k => [k, 0]));
@@ -3125,26 +3239,39 @@ const PALETTES = {
    hoà (#FF00FF cho điểm cao hơn nữa) hay bị model kéo màu đó vào tranh vẽ.
    Chặn ở [8, 247] để tránh đen tuyệt đối / trắng tuyệt đối, chỗ mà nhiễu nhẹ
    của model bị cắt cụt. */
-function pickBg(palHexes){
-  if (!palHexes || !palHexes.length) return '#7C7C7C';
+/* `ramp` = [tối nhất, sáng nhất] mà độ nổi khối sẽ kéo màu phím tới. Tránh cả
+   hai đầu chứ không chỉ màu danh nghĩa — xem khối chú thích ở RELIEF. */
+function bgScore(palHexes, ramp){
+  const [lo, hi] = ramp || [1, 1];
   const cols = palHexes.map(hex2rgb);
   let bv = 124, bs = -1;
   for (let v = 8; v <= 247; v++){
     let m = Infinity;
-    for (const c of cols)
-      m = Math.min(m, Math.hypot(c[0] - v, c[1] - v, c[2] - v));
+    for (const c of cols) for (const k of [lo, 1, hi])
+      m = Math.min(m, Math.hypot(c[0]*k - v, c[1]*k - v, c[2]*k - v));
     if (m > bs){ bs = m; bv = v; }
   }
-  return '#' + bv.toString(16).padStart(2, '0').repeat(3).toUpperCase();
+  return [bv, bs];
+}
+function pickBg(palHexes, ramp){
+  if (!palHexes || !palHexes.length) return '#7C7C7C';
+  return '#' + bgScore(palHexes, ramp)[0].toString(16).padStart(2, '0').repeat(3).toUpperCase();
 }
 
 const HEX_RE = /#([0-9a-f]{6})\b/i;
 const palHex  = s => (s.match(HEX_RE) || ['#000000'])[0];
 const palName = s => s.replace(HEX_RE, '').trim() || 'colour';
 const hex2rgb = h => [1,3,5].map(i => parseInt(h.substr(i,2),16));
-const BG_RGB = [0x7C,0x7C,0x7C];
-/* Cùng phép đo mà máy dò dùng: khoảng cách Euclid trong RGB tới màu nền. */
-const bgDist = h => Math.round(Math.hypot(...hex2rgb(h).map((v,i) => v - BG_RGB[i])));
+/* Cùng phép đo mà máy dò dùng: khoảng cách Euclid trong RGB tới màu nền — và
+   tới ĐÚNG cái nền sẽ dùng, không phải #7C7C7C cố định. Từ lúc có núm độ nổi,
+   nền dời theo dải đổ bóng, nên đo với hằng số cũ là ô bảng màu báo một đằng
+   còn ghi chú độ nổi báo một nẻo.
+   Đo ở độ sáng danh nghĩa của màu: hai đầu tối/sáng đã được pickBg lo, con số
+   ở đây trả lời "màu này cách nền bao xa", câu hỏi mà người dùng đang hỏi. */
+const bgDistTo = (h, bgHex) => {
+  const b = hex2rgb(bgHex);
+  return Math.round(Math.hypot(...hex2rgb(h).map((v,i) => v - b[i])));
+};
 const lum    = h => { const [r,g,b] = hex2rgb(h); return 0.299*r + 0.587*g + 0.114*b; };
 
 /* Đặt tên cho màu tự chọn — model đọc chữ tốt hơn đọc hex, mà bắt người dùng
@@ -3192,7 +3319,7 @@ const rnd = (a, b) => a + Math.random() * (b - a);
    Thêm điều kiện ba cho ra hồn con mắt: hai màu bất kỳ phải cách nhau ≥ 70,
    kẻo bảng ra hai sắc cam gần như trùng và bàn phím trông như một màu. */
 function palOk(hexes){
-  const bg = hex2rgb(pickBg(hexes)), CH = hueDirHex(CHROMA_HEX);
+  const bg = hex2rgb(pickBg(hexes, reliefRamp())), CH = hueDirHex(CHROMA_HEX);
   const rgb = hexes.map(hex2rgb);
   for (let i = 0; i < hexes.length; i++){
     if (Math.hypot(...rgb[i].map((v, k) => v - bg[k])) < 120) return false;
@@ -3323,7 +3450,7 @@ function buildPrompt(name){
   };
   /* Màu nền chọn riêng cho bộ màu này — xem pickBg(). Không có bảng màu cụ thể
      thì lùi về xám trung tính, vì lúc đó chưa biết model sẽ chọn màu gì. */
-  const bgHex = pal ? pickBg(pal.map(palHex)) : '#7C7C7C';
+  const bgHex = pal ? pickBg(pal.map(palHex), reliefRamp()) : '#7C7C7C';
   /* Đã có bảng màu cụ thể thì nói thẳng mỗi màu nằm phía nào của nền — model
      hay kéo màu về giữa thang sáng, mà giữa thang chính là chỗ phím biến mất. */
   const palDir = pal
@@ -3372,7 +3499,8 @@ ${muralOn() ? muralBlock(t, bgHex) : ''}
 ${wrap(ax('glyph'), '')}
 ${wrap('The spacebar carries ' + ax('space') + '.', '')}
 
-RENDER: ${wrap(ax('render') + '. Clean product-render look.', '')}
+${reliefBlock(bgHex)}
+RENDER: ${wrap(axRender() + '. Clean product-render look.', '')}
 
 TECHNICAL CONSTRAINTS (mandatory):
 - Background: flat, perfectly uniform neutral grey ${bgHex}. No gradient, no
@@ -3460,6 +3588,15 @@ flat: `- Artwork is printed flat ON the cap face, at full opacity, with no shadi
   a clean margin of cap colour runs all the way round it.
 - Keep every cap flat. Do not add relief, thickness, embossing or a 3D look to
   a cap or to the artwork on it.`,
+
+/* Khung phẳng + núm độ nổi bật = người dùng cố ý muốn model tự đắp khối lên
+   khung phẳng. Luật "giữ phím phẳng" ở trên đúng cho khung phẳng lúc không bật
+   độ nổi, và sai hẳn lúc bật. */
+flatRelief: `- Artwork is printed ON the cap face at full opacity. It stops well short of the
+  cap outline so a clean margin of cap colour runs all the way round it.
+- The frame you were given is flat on purpose. Build the volume yourself, exactly
+  as the RELIEF block describes, by painting the shading on. Do not move, resize
+  or re-round a single cap edge while doing it — the outline stays where it is.`,
 
 sculpted: `- Artwork is printed ON the moulded surface, so it rides the same ramp as the
   face beneath it — very slightly deeper in tone toward the upper-left shoulder,
@@ -3726,6 +3863,7 @@ ${wrap(ax('glyph'), '')}
 ${wrap('The spacebar carries ' + ax('space') + '.', '')}
 
 ${SURFACE[capStyle()]}
+${reliefBlock(bgHex)}
 
 RULES:
 - No letters, no numbers, no words, no legends on any cap. Not one single
@@ -3733,7 +3871,7 @@ RULES:
 - Artwork stays ENTIRELY INSIDE its own cap${muralOn() ? ', apart from the mural block\n  named above' : ''}. Nothing bleeds past a cap edge,
   spans two caps, or trails into the gap between caps. No part of any ornament
   may be the background colour or anything close to it.
-${ART_RULES[capStyle()]}
+${ART_RULES[capStyle() === 'flat' && reliefMode() !== 'flat' ? 'flatRelief' : capStyle()]}
 - No watermark, no logo, no signature, no caption anywhere in the image.
 - Return one image the same size as the input.`;
 }
@@ -3812,9 +3950,10 @@ function palRender(themeName){
   }
   prev.style.display = '';
   const warn = [];
+  const useBg = pickBg(pal.map(palHex), reliefRamp());
   pal.forEach((s, i) => {
-    const h = palHex(s), d = bgDist(h);
-    const side = lum(h) > lum('#7C7C7C') ? 'sáng hơn nền' : 'tối hơn nền';
+    const h = palHex(s), d = bgDistTo(h, useBg);
+    const side = lum(h) > lum(useBg) ? 'sáng hơn nền' : 'tối hơn nền';
     const w = document.createElement('div');
     w.style.cssText = 'display:flex;gap:6px;align-items:center;min-width:96px';
     w.title = `${PAL_SLOTS[i][1]}: ${s} — ${side}, lệch nền ${d}`;
@@ -3850,7 +3989,7 @@ function palRender(themeName){
       'Đổi bảng màu, hoặc chuyển "Vòng dấu / nền" sang lựa chọn khác.'
     : warn.length
     ? '⚠ ' + warn.join(' · ') + '. Dưới 90 là máy dò bắt đầu hỏng, dưới 40 thì mất hẳn phím.'
-    : genNote + 'Cả năm màu đều lệch nền #7C7C7C ≥ 90 — an toàn cho bước dò phím. Số bên cạnh ô màu là khoảng cách RGB tới nền.';
+    : genNote + `Cả năm màu đều lệch nền ${useBg} ≥ 90 — an toàn cho bước dò phím. Số bên cạnh ô màu là khoảng cách RGB tới nền đó.`;
   note.style.color = (warn.length || clash.length) ? 'var(--danger)' : '';
 }
 
@@ -3883,6 +4022,7 @@ function aiInit(){
   $('aiProv').value = localStorage.getItem(LS('prov')) || 'google';
   $('aiVar').value  = localStorage.getItem(LS('var'))  || 'base';
   $('aiVariety').value = localStorage.getItem(LS('variety')) || 'flat';
+  $('aiRelief').value  = RELIEF[localStorage.getItem(LS('relief'))] ? localStorage.getItem(LS('relief')) : 'flat';
   MURAL_KEYS.forEach(k => $('aiMuralWhere').add(new Option(MURAL_WHERE[k][0], k)));
   $('aiMural').checked = localStorage.getItem(LS('mural')) === '1';
   muralWhere = MURAL_WHERE[localStorage.getItem(LS('muralWhere'))] ? localStorage.getItem(LS('muralWhere')) : 'left';
@@ -3942,6 +4082,28 @@ function aiRebuild(){
     high: 'Tô từng phím, hai phím kề nhau không được cùng màu, cả năm màu đều phải dùng tới. ' +
           'Đa dạng nhất nhưng bố cục nhấn màu chỉ còn là gợi ý.',
   }[varietyMode()];
+  /* Nói thẳng con số, vì đây là chỗ đánh đổi có thật: nổi khối sâu hơn thì nền
+     phải dời đi, và bảng màu nào cũng có một mức mà dời cũng không cứu nổi. */
+  {
+    const pal = curPalette(aiThemeName());
+    const note = $('aiReliefNote');
+    if (!pal || reliefMode() === 'flat'){
+      note.textContent = reliefMode() === 'flat'
+        ? 'Phím ra mảng màu phẳng, không đổ bóng — đây là lý do phím trông "không thật". '
+          + 'Chọn mức cao hơn để có chân vát và đổ bóng; nền sẽ tự dời để bù.'
+        : 'Model tự chọn màu nên chưa đo được dư địa đổ bóng.';
+      note.style.color = '';
+    } else {
+      const hx = pal.map(palHex);
+      const [, m] = bgScore(hx, reliefRamp());
+      const [, m0] = bgScore(hx, [1, 1]);
+      note.textContent =
+        `Nền dời sang ${pickBg(hx, reliefRamp())} để chừa chỗ cho đổ bóng — màu tệ nhất còn cách nền ` +
+        `${Math.round(m)} (phẳng thì ${Math.round(m0)}). Dưới 90 là máy dò bắt đầu hỏng.`;
+      note.style.color = m < 90 ? 'var(--danger)' : '';
+      if (m < 90) note.textContent += ' Hạ độ nổi xuống một mức, hoặc đổi bảng màu.';
+    }
+  }
   $('aiMuralRow').style.display = muralOn() ? '' : 'none';
   $('aiMuralNote').textContent = muralOn()
     ? `Một bức tranh trải qua ${MURAL_WHERE[muralWhere][0]}; ghép các phím lại thì ra nguyên hình, ` +
@@ -3979,6 +4141,9 @@ $('aiPal').onchange = () => {
 };
 $('aiVariety').onchange = () => {
   localStorage.setItem(LS('variety'), $('aiVariety').value); aiRebuild();
+};
+$('aiRelief').onchange = () => {
+  localStorage.setItem(LS('relief'), $('aiRelief').value); aiRebuild();
 };
 $('aiMural').onchange = () => {
   localStorage.setItem(LS('mural'), $('aiMural').checked ? '1' : '0'); aiRebuild();
