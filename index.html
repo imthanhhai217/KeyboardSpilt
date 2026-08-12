@@ -295,6 +295,13 @@
             <option value="high">Cao — tô từng phím, hai phím kề nhau khác màu</option>
           </select></div>
         <div class="row hint" id="aiVarietyNote"></div>
+        <div class="row"><label class="chk"><input type="checkbox" id="aiMural">
+          Tranh liền phím — một bức trải qua nhiều phím</label></div>
+        <div class="row" id="aiMuralRow"><span>Khối tranh</span>
+          <select id="aiMuralWhere" style="flex:1"></select>
+          <button id="aiMuralDice" class="ghost iconbtn" title="Gieo khối khác"
+            aria-label="Gieo khối khác"><svg class="ic"><use href="#i-dice"/></svg></button></div>
+        <div class="row hint" id="aiMuralNote"></div>
         <div class="row" id="aiPalPrev"></div>
         <div class="row" id="aiPalEdit" style="display:none"></div>
         <div class="row hint" id="aiPalNote"></div>
@@ -473,6 +480,9 @@ function loadImage(src, after){
     img = im;
     const flat = paintSource(im);
     const chroma = dechromaSource();
+    /* Sau khoá màu: ảnh chroma đã có nền phẳng tuyệt đối nên bước này tự thoát
+       ở phép kiểm "đã phẳng", còn ảnh nền thường thì mới thật sự cần tới. */
+    const evened = flattenBackground();
     CHROMA_STATE = chroma;             // renderKey cần biết nguồn ảnh có magenta
     prepareLuminance();
     $('drop').classList.add('hidden');
@@ -485,6 +495,7 @@ function loadImage(src, after){
     const notes = [flat && 'đã ghép nền cho vùng trong suốt',
                    chroma === 'bg' && 'đã tách nền khoá màu magenta → nền xám',
                    chroma === 'ring' && 'đã trung hoà vòng dấu magenta',
+                   evened && `đã làm phẳng nền (lệch ${Math.round(evened*100)}%)`,
                    framed && 'đã gọt khung viền']
       .filter(Boolean).join(' · ');
     setStatus(`Ảnh ${W()}×${H()}px${notes ? ' — ' + notes : ''} — bấm “Dò phím tự động”.`);
@@ -736,6 +747,115 @@ function dechromaSource(){
   return 'bg';
 }
 
+/* ═══════════════ làm phẳng nền (flat-field) ═══════════════
+   Prompt bắt nền phải phẳng tuyệt đối, và model vẫn cứ thả vignette vào —
+   nền tối dần ra bốn góc. Máy dò thì chấm phím bằng ĐỘ LỆCH so với MỘT màu
+   nền duy nhất, nên nền tối ở góc đọc ra là "tối hơn nền quá ngưỡng", tức là
+   phím. Đo trên khung chuẩn phủ vignette 28%: 33 phím tụt còn 29, hộp tệ nhất
+   ngậm 23.5% nền (ảnh lành chỉ 1.8%).
+
+   Chữa ở khâu NẠP chứ không ở máy dò, đúng lối mà bước tách khoá màu đã đi:
+   ước lượng trường sáng tần số thấp rồi chia bù, thế là mọi thứ phía sau —
+   dò, mặt nạ, cắt, export — chạy nguyên xi trên một ảnh nền phẳng, không phải
+   học thêm khái niệm nào. Đây cũng chính là phép hiệu chỉnh flat-field mà máy
+   ảnh thiên văn dùng để khử vignette của ống kính.
+
+   Ba chốt an toàn, vì phép này nhân vào TOÀN BỘ ảnh kể cả mặt phím:
+   - Chỉ lấy mẫu ở pixel GIỐNG NỀN, đo bằng hướng màu (bóng làm nền tối đi chứ
+     không đổi sắc) cộng thêm chặn tỉ lệ sáng — phím trắng kem cùng hướng màu
+     với nền xám nhưng sáng gấp 1.9 lần nên bị loại.
+   - Ô lưới nào không đủ mẫu thì để trống rồi lấp bằng khuếch tán từ ô lân cận,
+     không bịa số.
+   - Nền vốn đã phẳng thì KHÔNG ĐỤNG một pixel nào: dưới 4% chênh lệch là thoát
+     luôn. Ảnh lành không có lý do gì phải đi qua một phép nhân.                */
+function flattenBackground(){
+  const w = W(), h = H();
+  const id = sctx.getImageData(0, 0, w, h), d = id.data;
+  const bc = opaqueRingColor(d, w, h) || [124, 124, 124];
+  const bl = 0.2126*bc[0] + 0.7152*bc[1] + 0.0722*bc[2];
+  if (bl < 8) return false;                       // nền đen kịt: tỉ lệ vô nghĩa
+  const BD = hueDir(bc[0], bc[1], bc[2]);
+
+  const GX = 28, GY = Math.max(4, Math.round(GX * h / w));
+  const sum = new Float64Array(GX*GY), cnt = new Int32Array(GX*GY), tot = new Int32Array(GX*GY);
+  for (let y = 0; y < h; y++){
+    const gy = Math.min(GY-1, (y * GY / h) | 0);
+    for (let x = 0; x < w; x++){
+      const p = (y*w + x)*4, g = gy*GX + Math.min(GX-1, (x * GX / w) | 0);
+      tot[g]++;
+      const L = 0.2126*d[p] + 0.7152*d[p+1] + 0.0722*d[p+2], r = L / bl;
+      if (r < 0.55 || r > 1.45) continue;
+      if (hueGap(hueDir(d[p], d[p+1], d[p+2]), BD) > 0.12) continue;
+      sum[g] += r; cnt[g]++;
+    }
+  }
+  /* Ô "có nền" là ô mà ít nhất 1/4 pixel giống nền. Ô nằm trọn trong một phím
+     to (thanh cách) không đạt, và đúng là không nên đạt — số của nó sẽ là màu
+     phím chứ không phải nền. */
+  let f = new Float32Array(GX*GY), known = new Uint8Array(GX*GY);
+  let lo = Infinity, hi = -Infinity, nk = 0;
+  for (let g = 0; g < GX*GY; g++)
+    if (cnt[g] > tot[g] * 0.25){ f[g] = sum[g]/cnt[g]; known[g] = 1; nk++;
+                                 if (f[g] < lo) lo = f[g]; if (f[g] > hi) hi = f[g]; }
+  if (nk < GX*GY * 0.25) return false;            // quá ít nền để nói được gì
+  if (hi - lo < 0.04) return false;               // nền đã phẳng — không đụng
+
+  // lấp ô trống bằng khuếch tán từ hàng xóm đã biết
+  for (let it = 0; it < GX + GY; it++){
+    let left = 0;
+    const nf = Float32Array.from(f), nk2 = Uint8Array.from(known);
+    for (let gy = 0; gy < GY; gy++) for (let gx = 0; gx < GX; gx++){
+      const g = gy*GX + gx;
+      if (known[g]) continue;
+      let s = 0, n = 0;
+      for (const [dx, dy] of [[-1,0],[1,0],[0,-1],[0,1]]){
+        const nx = gx+dx, ny = gy+dy;
+        if (nx < 0 || ny < 0 || nx >= GX || ny >= GY) continue;
+        const q = ny*GX + nx;
+        if (known[q]){ s += f[q]; n++; }
+      }
+      if (n){ nf[g] = s/n; nk2[g] = 1; } else left++;
+    }
+    f = nf; known = nk2;
+    if (!left) break;
+  }
+
+  // làm mượt trường rồi mới dùng: lưới thô mà dùng thẳng thì ranh giới ô hằn ra ảnh
+  for (let it = 0; it < 3; it++){
+    const nf = Float32Array.from(f);
+    for (let gy = 0; gy < GY; gy++) for (let gx = 0; gx < GX; gx++){
+      let s = 0, n = 0;
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++){
+        const nx = gx+dx, ny = gy+dy;
+        if (nx < 0 || ny < 0 || nx >= GX || ny >= GY) continue;
+        s += f[ny*GX + nx]; n++;
+      }
+      nf[gy*GX + gx] = s/n;
+    }
+    f = nf;
+  }
+
+  /* Nội suy song tuyến tính theo TÂM ô, và độ lợi kẹp trong [0.7, 1.45]: ước
+     lượng có hỏng ở đâu thì cũng chỉ lệch màu chỗ đó, không thổi thành mảng
+     cháy hay mảng đen. */
+  const at = (gx, gy) => f[Math.max(0, Math.min(GY-1, gy))*GX + Math.max(0, Math.min(GX-1, gx))];
+  for (let y = 0; y < h; y++){
+    const fy = y * GY / h - 0.5, gy = Math.floor(fy), ty = fy - gy;
+    for (let x = 0; x < w; x++){
+      const fx = x * GX / w - 0.5, gx = Math.floor(fx), tx = fx - gx;
+      const v = at(gx,gy)*(1-tx)*(1-ty) + at(gx+1,gy)*tx*(1-ty)
+              + at(gx,gy+1)*(1-tx)*ty + at(gx+1,gy+1)*tx*ty;
+      const gain = Math.max(0.7, Math.min(1.45, 1 / Math.max(0.05, v)));
+      const p = (y*w + x)*4;
+      d[p]   = Math.max(0, Math.min(255, d[p]   * gain));
+      d[p+1] = Math.max(0, Math.min(255, d[p+1] * gain));
+      d[p+2] = Math.max(0, Math.min(255, d[p+2] * gain));
+    }
+  }
+  sctx.putImageData(id, 0, 0);
+  return +(hi - lo).toFixed(2);
+}
+
 // trung vị màu của các pixel ĐỤC trên vành ngoài; null nếu vành gần như rỗng
 function opaqueRingColor(d, w, h){
   const m = 2, rr = [], gg = [], bb = [];
@@ -755,6 +875,7 @@ $('flat').onchange = () => {
   if (!img) return;
   paintSource(img);
   CHROMA_STATE = dechromaSource();
+  flattenBackground();
   prepareLuminance();
   keys = []; selected = -1; marked.clear(); maskPreview = null; SIL = null;
   renderList(); drawOverlay();
@@ -2873,7 +2994,10 @@ const VARIETY = {
     'row anywhere on the board carry the same colour. Give the broken-out caps ' +
     'another colour of the palette, chosen so the row still reads as belonging ' +
     'together. Each individual cap stays ONE flat colour — the variety happens ' +
-    'cap to cap, never inside a cap.'],
+    'cap to cap, never inside a cap.\n' +
+    '- Vary where the ornaments sit too: move each one to a different corner or ' +
+    'to the centre of its own cap instead of repeating the same position on ' +
+    'every cap, and vary their size a little within a sensible range.'],
   high: ['cao',
     'CAP-TO-CAP VARIETY: treat the placement above as a loose guide to where ' +
     'the accents live, then colour the board cap by cap rather than group by ' +
@@ -2883,9 +3007,62 @@ const VARIETY = {
     'appearing on fewer than three caps. The four big command caps stay ' +
     'readable as command caps: they keep accent colours, not the base colour. ' +
     'Each individual cap stays ONE flat colour — the variety happens cap to ' +
-    'cap, never inside a cap.'],
+    'cap, never inside a cap.\n' +
+    '- Ornament placement varies cap to cap as well: different corner, different ' +
+    'size within a sensible range, some centred, some tucked into an edge. At ' +
+    'least a third of the blank caps carry one and they sit at irregular ' +
+    'positions — never a straight run, never a regular grid, never the same ' +
+    'corner twice in a row.'],
 };
 const varietyMode = () => $('aiVariety').value;
+
+/* ── tranh liền phím ─────────────────────────────────────────────────────────
+   Bộ keycap thật hay có một bức tranh TRẢI QUA nhiều phím: ghép các phím lại
+   thì thành một hình, tách ra thì mỗi phím là một mảnh. Trước đây công cụ cấm
+   hẳn — luật "hoạ tiết nằm trọn trong phím, không được vắt qua hai phím" — nên
+   không cách nào ra được kiểu đó. Nhưng cấm rộng thế là thừa: thứ máy dò cần
+   không phải "mỗi phím một hình" mà là KHE GIỮA HAI PHÍM SẠCH NỀN. Thanh cách
+   vốn đã mang cả một bức phong cảnh và dò vẫn tốt — trải qua nhiều phím chỉ là
+   chuyện tương tự, miễn tranh dừng lại ở mép mỗi phím.
+   Nên bật khối này thì phải TẮT luật kia, không thì prompt tự cãi nhau — đúng
+   cái bẫy đã dính một lần với màu violet của Halloween. */
+const MURAL_WHERE = {
+  left:   ['góc trái',    'the first 3 caps of row 2 and the first 3 caps of row 3'],
+  right:  ['góc phải',    'the last 3 caps of row 2 and the last 3 caps of row 3, Backspace included'],
+  centre: ['cụm giữa',    'the middle 4 caps of row 2 and the middle 4 caps of row 3'],
+  row2:   ['cả hàng 2',   'every cap of row 2'],
+  rows:   ['ba hàng chữ', 'every cap of rows 1, 2 and 3'],
+};
+const MURAL_KEYS = Object.keys(MURAL_WHERE);
+let muralWhere = 'left';
+const muralOn = () => $('aiMural').checked;
+
+const muralBlock = (t, bgHex) => {
+  const where = MURAL_WHERE[muralWhere][1];
+  const subj = t ? t.scene : 'one scene drawn from the theme';
+  return `
+MURAL ACROSS CAPS: ${where} together carry ONE single picture — ${subj} —
+not one picture repeated per cap. Compose the picture once across that whole
+block, then let the caps take their own part of it: each cap shows exactly the
+slice of the picture that falls where that cap sits, at the same scale and the
+same alignment as its neighbours, so that lining the caps up reconstructs the
+picture. A shape crossing a cap boundary continues on the next cap at the very
+same height, as if the picture were printed on one sheet and the caps punched
+out of it.
+- The gaps stay background and nothing else. The picture does NOT continue into
+  the strip between two caps, and nothing bridges that strip — no glow, no
+  shadow, no smear, no faint continuation. Each cap's slice stops dead at that
+  cap's own edge and the pure background ${bgHex} runs clean between them. This
+  is what lets the caps be cut apart again, and it is not negotiable.
+- No part of the picture may be the background colour or anything close to it.
+  An area at background brightness landing on a cap punches a hole in that cap.
+  Where the picture would go pale or washed out, push it to a palette colour
+  instead.
+- Caps inside the block carry no separate ornament and no glyph of their own —
+  the picture is what they carry. Every cap OUTSIDE the block follows the normal
+  rules: its own solid colour, its own artwork staying inside its own edge.
+`;
+};
 
 const AX_KEYS = Object.keys(AX);
 const baseVariant = () => Object.fromEntries(AX_KEYS.map(k => [k, 0]));
@@ -2894,6 +3071,8 @@ let variant = baseVariant();
 const rollVariant = () => {
   rollRoles();
   rollPalette();
+  muralWhere = MURAL_KEYS[Math.floor(Math.random() * MURAL_KEYS.length)];
+  if ($('aiMuralWhere')) $('aiMuralWhere').value = muralWhere;
   const prev = JSON.stringify(variant);
   for (let i = 0; i < 20; i++){                       // đừng gieo trúng lại y cũ
     const v = Object.fromEntries(AX_KEYS.map(k =>
@@ -3189,6 +3368,7 @@ COLOUR PLACEMENT: ${wrap(ax('accent'), '')}
 PALETTE SPREAD: ${wrap(ax('spread'), '')}
 ${VARIETY[varietyMode()][1] ? '\n' + wrap(VARIETY[varietyMode()][1], '') + '\n' : ''}
 DECORATION: ${wrap(ax('orn'), '')}
+${muralOn() ? muralBlock(t, bgHex) : ''}
 ${wrap(ax('glyph'), '')}
 ${wrap('The spacebar carries ' + ax('space') + '.', '')}
 
@@ -3211,7 +3391,7 @@ TECHNICAL CONSTRAINTS (mandatory):
   Shading, if the key style calls for any, exists only INSIDE a cap.
 - Every keycap clearly separated: an unbroken strip of pure background between
   neighbours, at least 8% of a key's width. Keys must never touch or overlap.
-- Ornaments and artwork live ENTIRELY INSIDE their own cap. Nothing bleeds past
+- Ornaments and artwork live ENTIRELY INSIDE their own cap${muralOn() ? ', apart from\n  the mural block named above' : ''}. Nothing bleeds past
   a cap edge, spans two caps, or trails into the gap between caps. Inside a cap
   the artwork may be as busy as you like — dense patterns are fine — but no part
   of an ornament may be the background grey ${bgHex} or anything close to it. A
@@ -3473,6 +3653,9 @@ collapses into a sticker. Repaint the plastic, do not replace it with a decal.
 function buildSkinPrompt(name){
   const t = THEMES[name];
   const pal = curPalette(name);
+  /* Chế độ vẽ đè giữ nguyên nền của ẢNH KHUNG, mà khung dựng ra nền xám hoặc
+     nền khoá màu — không đi qua pickBg như bên prompt sinh mới. */
+  const bgHex = chromaOn() ? CHROMA_HEX : '#7C7C7C';
   const style = t ? t.style : 'pick one that fits the theme and keep it consistent everywhere';
   const motif = t ? t.motif : 'six distinct objects iconic to the theme, one per cap';
   const scene = t ? t.scene : 'one wide panoramic scene of the theme';
@@ -3538,6 +3721,7 @@ COLOUR PLACEMENT: ${wrap(ax('accent'), '')}
 PALETTE SPREAD: ${wrap(ax('spread'), '')}
 ${VARIETY[varietyMode()][1] ? '\n' + wrap(VARIETY[varietyMode()][1], '') + '\n' : ''}
 DECORATION: ${wrap(ax('orn'), '')}
+${muralOn() ? muralBlock(t, bgHex) : ''}
 ${wrap(ax('glyph'), '')}
 ${wrap('The spacebar carries ' + ax('space') + '.', '')}
 
@@ -3546,7 +3730,7 @@ ${SURFACE[capStyle()]}
 RULES:
 - No letters, no numbers, no words, no legends on any cap. Not one single
   alphanumeric character anywhere in the image.
-- Artwork stays ENTIRELY INSIDE its own cap. Nothing bleeds past a cap edge,
+- Artwork stays ENTIRELY INSIDE its own cap${muralOn() ? ', apart from the mural block\n  named above' : ''}. Nothing bleeds past a cap edge,
   spans two caps, or trails into the gap between caps. No part of any ornament
   may be the background colour or anything close to it.
 ${ART_RULES[capStyle()]}
@@ -3699,6 +3883,10 @@ function aiInit(){
   $('aiProv').value = localStorage.getItem(LS('prov')) || 'google';
   $('aiVar').value  = localStorage.getItem(LS('var'))  || 'base';
   $('aiVariety').value = localStorage.getItem(LS('variety')) || 'flat';
+  MURAL_KEYS.forEach(k => $('aiMuralWhere').add(new Option(MURAL_WHERE[k][0], k)));
+  $('aiMural').checked = localStorage.getItem(LS('mural')) === '1';
+  muralWhere = MURAL_WHERE[localStorage.getItem(LS('muralWhere'))] ? localStorage.getItem(LS('muralWhere')) : 'left';
+  $('aiMuralWhere').value = muralWhere;
   if ($('aiVar').value === 'base') rollPalette(); else rollVariant();
   aiApplyProvider();
   aiRebuild();
@@ -3754,6 +3942,12 @@ function aiRebuild(){
     high: 'Tô từng phím, hai phím kề nhau không được cùng màu, cả năm màu đều phải dùng tới. ' +
           'Đa dạng nhất nhưng bố cục nhấn màu chỉ còn là gợi ý.',
   }[varietyMode()];
+  $('aiMuralRow').style.display = muralOn() ? '' : 'none';
+  $('aiMuralNote').textContent = muralOn()
+    ? `Một bức tranh trải qua ${MURAL_WHERE[muralWhere][0]}; ghép các phím lại thì ra nguyên hình, ` +
+      'tách ra thì mỗi phím là một mảnh. Khe giữa hai phím vẫn phải sạch nền — đó là thứ ' +
+      'giữ cho bước cắt còn chạy được, nên prompt nói rõ là không thương lượng.'
+    : 'Tắt: mỗi hoạ tiết nằm gọn trong một phím. Bật để làm bộ keycap kiểu tranh ghép.';
   palRender(aiThemeName());
   $('aiPrompt').value = skin ? buildSkinPrompt(aiThemeName()) : buildPrompt(aiThemeName());
 }
@@ -3785,6 +3979,18 @@ $('aiPal').onchange = () => {
 };
 $('aiVariety').onchange = () => {
   localStorage.setItem(LS('variety'), $('aiVariety').value); aiRebuild();
+};
+$('aiMural').onchange = () => {
+  localStorage.setItem(LS('mural'), $('aiMural').checked ? '1' : '0'); aiRebuild();
+};
+$('aiMuralWhere').onchange = () => {
+  muralWhere = $('aiMuralWhere').value;
+  localStorage.setItem(LS('muralWhere'), muralWhere); aiRebuild();
+};
+$('aiMuralDice').onclick = () => {
+  const ks = MURAL_KEYS.filter(k => k !== muralWhere);
+  $('aiMuralWhere').value = ks[Math.floor(Math.random() * ks.length)];
+  $('aiMuralWhere').onchange();
 };
 /* Gieo màu: ở hai chế độ gieo thì gieo lại NGAY TRONG chế độ đó (bốc bộ khác,
    hoặc trộn bảng mới) — nhảy sang một bộ dựng sẵn là tự thoát khỏi chế độ mà
