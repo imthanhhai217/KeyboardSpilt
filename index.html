@@ -343,6 +343,15 @@
         </div>
         <div class="row"><button id="aiGo" class="primary" style="flex:1">
           <svg class="ic"><use href="#i-spark"/></svg>Tạo ảnh &amp; nạp vào công cụ</button></div>
+        <div class="row"><span>Bố cục sai thì</span>
+          <select id="aiRetry" style="flex:1">
+            <option value="1">Báo thôi, không sinh lại</option>
+            <option value="2">Sinh lại, tối đa 2 lượt</option>
+            <option value="3">Sinh lại, tối đa 3 lượt</option>
+            <option value="5">Sinh lại, tối đa 5 lượt</option>
+          </select></div>
+        <div class="row hint">Sinh xong, công cụ tự dò rồi đối chiếu với bố cục đã đặt hàng
+          (10-9-9-5). Sinh lại tốn thêm một lượt gọi API mỗi lần, nên mặc định chỉ báo.</div>
         <div class="row aimsg" id="aiMsg">Sinh ảnh xong sẽ tự nạp và dò phím luôn.</div>
       </div>
     </details>
@@ -3474,12 +3483,19 @@ below.
 THEME: ${name}
 ${palette}
 
-LAYOUT — exactly 4 rows. This is a PHONE keyboard (mobile QWERTY): no function
-row, no number row, no arrow cluster, no right-hand column. Rows 1, 3 and 4 all
-begin at one common left edge and end at one common right edge; row 2 is the
-single exception — inset by half a keycap on the left and on the right. No row
-is left-aligned with a ragged right edge, no row is left half-empty. All four
-rows use caps of the SAME height and the vertical gaps between rows are equal.
+LAYOUT — exactly 4 rows, exactly 33 caps: 10 + 9 + 9 + 5. Count them before you
+draw and count them again after. Four rows, never five, never six.
+This is a PHONE keyboard (mobile QWERTY): no function row, no number row, no
+arrow cluster, no right-hand column. Rows 1, 3 and 4 all begin at one common
+left edge and end at one common right edge; row 2 is the single exception —
+inset by half a keycap on the left and on the right. No row is left-aligned with
+a ragged right edge, no row is left half-empty. All four rows use caps of the
+SAME height and the vertical gaps between rows are equal.
+Do NOT stagger the rows like a typewriter or a desktop mechanical keyboard. Apart
+from row 2's half-cap inset, every row starts on the same vertical line and ends
+on the same vertical line, so the whole block reads as one clean rectangle. No
+row is shifted right relative to the row above it, and no row hangs past the
+block on either side.
   row 1 (10 keys): ${wrap(ax('row1'), '                   ')}
   row 2 (9 keys):  9 equal 1u keycaps, inset half a keycap on both sides,
                    otherwise plain
@@ -4023,6 +4039,7 @@ function aiInit(){
   $('aiVar').value  = localStorage.getItem(LS('var'))  || 'base';
   $('aiVariety').value = localStorage.getItem(LS('variety')) || 'flat';
   $('aiRelief').value  = RELIEF[localStorage.getItem(LS('relief'))] ? localStorage.getItem(LS('relief')) : 'flat';
+  $('aiRetry').value   = localStorage.getItem(LS('retry')) || '1';
   MURAL_KEYS.forEach(k => $('aiMuralWhere').add(new Option(MURAL_WHERE[k][0], k)));
   $('aiMural').checked = localStorage.getItem(LS('mural')) === '1';
   muralWhere = MURAL_WHERE[localStorage.getItem(LS('muralWhere'))] ? localStorage.getItem(LS('muralWhere')) : 'left';
@@ -4145,6 +4162,7 @@ $('aiVariety').onchange = () => {
 $('aiRelief').onchange = () => {
   localStorage.setItem(LS('relief'), $('aiRelief').value); aiRebuild();
 };
+$('aiRetry').onchange = () => localStorage.setItem(LS('retry'), $('aiRetry').value);
 $('aiMural').onchange = () => {
   localStorage.setItem(LS('mural'), $('aiMural').checked ? '1' : '0'); aiRebuild();
 };
@@ -4247,6 +4265,39 @@ async function genOpenAI(key, model, size, base, prompt){
   throw new Error('API không trả về ảnh.');
 }
 
+/* ── kiểm bố cục sau khi sinh ────────────────────────────────────────────────
+   Prompt tả bố cục kỹ tới đâu thì model vẫn có lúc phá: đo trên ảnh người dùng
+   gửi, nó vẽ 6 hàng lệch nhau thay vì 4 hàng 10-9-9-5. Không ép được model
+   luôn đúng — nhưng KIỂM được, vì app vốn đã dò phím ngay sau khi sinh. Việc
+   còn lại chỉ là đối chiếu cấu trúc dò ra với cấu trúc đã đặt hàng. Đây là chỗ
+   bước dò trả ơn lại bước sinh: cùng một máy dò, dùng để chấm bài chính cái
+   ảnh vừa sinh ra.
+   Bố cục đích lấy từ test_resource/frame-4-geometry.json, cũng chính là bố cục
+   mà prompt liệt kê từng hàng — hai chỗ phải khớp nhau. */
+const TARGET_LAYOUT = '10-9-9-5';
+const layoutNow = () => {
+  const rows = [];
+  keys.forEach(k => rows[k.row] = (rows[k.row] || 0) + 1);
+  return rows.filter(Boolean).join('-');
+};
+
+/* Sinh một lượt: gọi API, nạp ảnh, dò, trả về cấu trúc dò được. Tách khỏi nút
+   bấm để vòng sinh lại dùng lại được nguyên vẹn. */
+async function genOnce(prov, key, model, size, extra, prompt, skin){
+  const url = prov === 'google'
+    ? await genGoogle(key, model, size, extra, prompt, skin ? tplImg : null)
+    : await genOpenAI(key, model, size, extra, prompt);
+  setAiMsg('Đã có ảnh — đang dò phím…', 'ok');
+  await new Promise(res => loadImage(url, res));
+  /* Đặt sẵn cấu trúc mong muốn RỒI mới dò: máy dò chỉ nhận tổ hợp tham số nào
+     ra đúng cấu trúc đó, nên vừa dò chắc tay hơn trên ảnh sinh ra, vừa cho tín
+     hiệu sạch — không tổ hợp nào khớp thì đúng là bố cục sai thật. */
+  $('rowSpec').value = TARGET_LAYOUT;
+  $('btnDetect').click();
+  while (detecting) await new Promise(r => setTimeout(r, 200));
+  return layoutNow();
+}
+
 $('aiGo').onclick = async () => {
   /* "Gieo lại mỗi lần sinh": gieo TRƯỚC khi đọc ô prompt, và dựng lại ô đó,
      để thứ gửi đi đúng bằng thứ người dùng đang nhìn thấy. Người dùng có sửa
@@ -4269,11 +4320,23 @@ $('aiGo').onclick = async () => {
   setAiMsg(skin ? 'Đang vẽ đè lên khung… thường mất 15–60 giây.'
                 : 'Đang sinh ảnh… thường mất 15–60 giây.');
   try {
-    const url = prov === 'google'
-      ? await genGoogle(key, model, size, extra, prompt, skin ? tplImg : null)
-      : await genOpenAI(key, model, size, extra, prompt);
-    setAiMsg('Đã có ảnh — đang dò phím…', 'ok');
-    loadImage(url, () => { $('btnDetect').click(); setAiMsg('Xong. Xem kết quả bên dưới.', 'ok'); });
+    /* Sinh lại TỐN TIỀN THẬT — mỗi lượt là một lần gọi API — nên mặc định là
+       "báo thôi", và số lượt luôn có trần. */
+    const maxTry = +$('aiRetry').value || 1;
+    let got = '', tries = 0;
+    while (tries < maxTry){
+      tries++;
+      if (tries > 1) setAiMsg(`Bố cục sai (${got}) — sinh lại lượt ${tries}/${maxTry}…`);
+      got = await genOnce(prov, key, model, size, extra, prompt, skin);
+      if (got === TARGET_LAYOUT) break;
+    }
+    setAiMsg(got === TARGET_LAYOUT
+      ? `Xong — bố cục ${got} đúng như đặt hàng${tries > 1 ? ` (mất ${tries} lượt)` : ''}. Xem kết quả bên dưới.`
+      : `⚠ Model vẽ ra bố cục ${got}, không phải ${TARGET_LAYOUT}` +
+        (tries > 1 ? ` (đã thử ${tries} lượt)` : '') +
+        '. Phím vẫn cắt được nhưng không đúng bàn phím điện thoại — bấm “Tạo ảnh” lần ' +
+        'nữa, hoặc chuyển “Cách sinh” sang “Vẽ đè lên khung chuẩn” để khoá cứng hình học.',
+      got === TARGET_LAYOUT ? 'ok' : 'err');
   } catch (e){
     /* fetch ném TypeError khi trình duyệt chặn CORS hoặc mất mạng — lúc đó
        không có mã lỗi HTTP nào để hiển thị, phải nói rõ kẻo tưởng sai key. */
