@@ -7,9 +7,12 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
 <style>
   :root{
-    --bg:#12121a; --panel:#1c1c27; --panel2:#242434; --line:#333348;
-    --fg:#e8e8f2; --muted:#9494ad; --accent:#8b7cf6; --accent2:#5eead4;
-    --danger:#f87171; --ok:#4ade80;
+    /* Tông xanh dương → cyan. Ba màu "nóng" (accent, accent2, danger, ok) còn
+       được vẽ thẳng lên canvas lớp phủ bằng JS — sửa ở đây thì sửa nốt mấy
+       hằng số cạnh drawOverlay, chúng có ghi chú trỏ ngược về khối này. */
+    --bg:#0a0f1a; --panel:#101827; --panel2:#182338; --line:#25344e;
+    --fg:#e6eefb; --muted:#8ea4c4; --accent:#3b82f6; --accent2:#22d3ee;
+    --danger:#f87171; --ok:#34d399;
   }
   *{box-sizing:border-box}
   body{margin:0;background:var(--bg);color:var(--fg);height:100vh;overflow:hidden;
@@ -17,16 +20,24 @@
     font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
   header{padding:14px 20px;border-bottom:1px solid var(--line);display:flex;
     align-items:center;gap:14px;flex-wrap:wrap;background:var(--panel)}
-  h1{font-size:16px;margin:0;font-weight:600}
+  h1{font-size:16px;margin:0;font-weight:600;display:flex;align-items:center;gap:8px}
   h1 small{color:var(--muted);font-weight:400;font-size:12px;margin-left:8px}
   .grow{flex:1}
   button{background:var(--panel2);color:var(--fg);border:1px solid var(--line);
-    border-radius:8px;padding:7px 13px;font-size:13px;cursor:pointer;font-family:inherit}
-  button:hover:not(:disabled){border-color:var(--accent);background:#2c2c40}
+    border-radius:8px;padding:7px 13px;font-size:13px;cursor:pointer;font-family:inherit;
+    display:inline-flex;align-items:center;justify-content:center;gap:6px;
+    transition:border-color .12s,background .12s,color .12s}
+  button:hover:not(:disabled){border-color:var(--accent);background:#1d2b45;color:#fff}
   button:disabled{opacity:.4;cursor:not-allowed}
-  button.primary{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:500}
-  button.primary:hover:not(:disabled){background:#7c6bf0}
+  button.primary{background:linear-gradient(135deg,var(--accent),#0ea5e9);
+    border-color:transparent;color:#fff;font-weight:500}
+  button.primary:hover:not(:disabled){background:linear-gradient(135deg,#60a5fa,#22d3ee);color:#04121f}
   button.ghost{background:transparent}
+  /* Icon vẽ bằng SVG nét, ăn theo currentColor — không dùng emoji, vì emoji
+     mỗi hệ điều hành vẽ một kiểu và không đổi màu theo trạng thái nút. */
+  .ic{width:15px;height:15px;flex:none;fill:none;stroke:currentColor;
+    stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+  button.iconbtn{padding:6px;width:32px}
   select,input[type=text],input[type=password],textarea{background:var(--panel2);color:var(--fg);
     border:1px solid var(--line);border-radius:6px;padding:5px 8px;font:inherit;font-size:13px}
   textarea{width:100%;resize:vertical;font-size:11px;line-height:1.45;
@@ -43,15 +54,29 @@
   label.chk{display:inline-flex;align-items:center;gap:6px;cursor:pointer;color:var(--muted)}
   main{display:flex;flex:1;min-height:0;overflow:hidden}
   header{flex-shrink:0}
-  #stage{flex:1;overflow:auto;padding:20px;display:flex;align-items:flex-start;
-    justify-content:center;position:relative}
+  #stageBox{flex:1;min-width:0;position:relative;display:flex}
+  /* justify-content:center trong khung cuộn sẽ cắt mất mép trái khi ảnh rộng
+     hơn khung; "safe" tắt canh giữa đúng lúc đó nên vẫn cuộn tới được. */
+  #stage{flex:1;min-width:0;overflow:auto;padding:20px;display:flex;
+    align-items:flex-start;justify-content:safe center;position:relative}
+  #stage.panning{cursor:grabbing}
+  #stage.pannable{cursor:grab}
+  #zoomHud{position:absolute;right:14px;bottom:14px;display:flex;align-items:center;
+    gap:4px;padding:4px 6px;border-radius:8px;background:rgba(20,20,28,.82);
+    border:1px solid var(--line);backdrop-filter:blur(6px);font-size:11px;
+    opacity:.45;transition:opacity .15s}
+  #zoomHud:hover{opacity:1}
+  #zoomHud b{min-width:42px;text-align:center;color:var(--muted);font-weight:600}
+  #zoomHud button{padding:2px 7px;font-size:12px;line-height:1.3}
   #drop{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;
     justify-content:center;gap:14px;text-align:center;color:var(--muted);
     border:2px dashed var(--line);margin:20px;border-radius:14px;transition:.15s}
-  #drop.hot{border-color:var(--accent);background:rgba(139,124,246,.07);color:var(--fg)}
+  #drop.hot{border-color:var(--accent);background:rgba(59,130,246,.09);color:var(--fg)}
   #drop.hidden{display:none}
   #drop b{display:block;color:var(--fg);font-size:16px;margin-bottom:4px}
-  #wrap{position:relative;display:none;line-height:0;max-width:100%}
+  /* flex:none + max-width:none: khi zoom vượt bề rộng #stage thì #wrap phải
+     được phép tràn ra để cuộn, chứ không bị flex bóp lại cho vừa. */
+  #wrap{position:relative;display:none;line-height:0;flex:none;max-width:none}
   #wrap canvas{max-width:100%;height:auto;display:block;border-radius:8px}
   #overlay{position:absolute;left:0;top:0;cursor:crosshair}
   /* Thanh kéo rộng 5px nhưng vùng bắt chuột nới ra hai bên bằng ::before, nếu
@@ -82,12 +107,29 @@
   #list{max-height:40vh;overflow-y:auto;padding:6px 8px}
   .keyrow{display:flex;align-items:center;gap:6px;padding:4px 6px;border-radius:6px}
   .keyrow:hover{background:var(--panel2)}
-  .keyrow.sel{background:rgba(139,124,246,.18);outline:1px solid var(--accent)}
+  .keyrow.sel{background:rgba(59,130,246,.18);outline:1px solid var(--accent)}
   .keyrow .idx{color:var(--muted);font-size:11px;width:26px;text-align:right;flex-shrink:0;
     font-variant-numeric:tabular-nums}
   .keyrow input{flex:1;min-width:0}
   .keyrow .dim{color:var(--muted);font-size:10px;width:56px;text-align:right;flex-shrink:0}
-  .keyrow button{padding:3px 6px;font-size:11px;line-height:1}
+  /* xem trước phím: nền caro để thấy vùng trong suốt — xuất PNG alpha mà xem
+     trên nền đặc thì viền bẩn và lề trong suốt đều vô hình */
+  #pv{position:fixed;inset:0;background:rgba(0,0,0,.55);display:none;
+      align-items:center;justify-content:center;z-index:60}
+  #pv.show{display:flex}
+  #pvBox{background:var(--panel);border:1px solid var(--line);border-radius:12px;
+         padding:14px;max-width:min(86vw,720px);text-align:center}
+  #pvImg{max-width:100%;max-height:60vh;image-rendering:pixelated;
+         background:repeating-conic-gradient(#d8d8d8 0% 25%,#f4f4f4 0% 50%) 0 0/16px 16px;
+         border-radius:6px}
+  #pvName{margin:8px 0 2px;font-weight:600}
+  #pvDim{color:var(--muted);font-size:11px;margin-bottom:8px}
+  .keyrow button{padding:3px 7px;font-size:11px;line-height:1;gap:4px}
+  .keyrow button .ic{width:13px;height:13px}
+  /* nút chỉ có icon: ô vuông, không lệch baseline với nút có chữ bên cạnh */
+  .keyrow button.iconbtn{padding:0;width:24px;height:22px}
+  .keyrow button.danger:hover:not(:disabled){border-color:var(--danger);color:var(--danger);
+    background:rgba(248,113,113,.12)}
   .rowsep{color:var(--muted);font-size:10px;text-transform:uppercase;letter-spacing:.08em;
     padding:10px 8px 3px;border-top:1px solid var(--line);margin-top:6px}
   #exports .row{margin-bottom:8px}
@@ -99,28 +141,107 @@
   .hint{color:var(--muted);font-size:11px;line-height:1.5}
   kbd{background:var(--panel2);border:1px solid var(--line);border-radius:4px;
     padding:1px 5px;font-size:11px;font-family:ui-monospace,monospace}
+
+  /* Lớp phủ lúc dò phím. Bước quét tham số chạy tới cả phút trên ảnh 2000px,
+     trước đây màn hình đứng im không báo gì nên trông như treo.
+     Vòng xoay chỉ dùng `transform`, thứ trình duyệt chạy trên luồng ghép hình —
+     nên nó vẫn quay đều kể cả trong lúc JS đang bận tính, còn thanh tiến trình
+     thì cần vòng lặp nhả luồng mới nhích được (xem tick() trong autoDetect). */
+  #busy{position:fixed;inset:0;z-index:50;display:none;place-items:center;
+    background:rgba(18,18,26,.72);backdrop-filter:blur(2px)}
+  #busy.on{display:grid}
+  #busyBox{background:var(--panel);border:1px solid var(--line);border-radius:12px;
+    padding:22px 26px;min-width:290px;text-align:center;
+    box-shadow:0 12px 40px rgba(0,0,0,.45)}
+  #busySpin{width:34px;height:34px;margin:0 auto 12px;border-radius:50%;
+    border:3px solid var(--line);border-top-color:var(--accent);
+    animation:busySpin .8s linear infinite}
+  @keyframes busySpin{to{transform:rotate(360deg)}}
+  #busyText{font-size:13px}
+  #busySub{color:var(--muted);font-size:12px;margin-top:6px;min-height:15px}
+  #busyBar{height:5px;background:var(--panel2);border-radius:3px;overflow:hidden;margin-top:12px}
+  #busyBar>i{display:block;height:100%;width:0;background:var(--accent);
+    border-radius:3px;transition:width .12s linear}
+  /* Người dùng bật giảm chuyển động thì bỏ quay, chỉ còn chữ và thanh */
+  @media (prefers-reduced-motion:reduce){ #busySpin{animation:none} }
 </style>
 </head>
 <body>
 
+<!-- Kho icon. Một bản vẽ, dùng lại bằng <use> ở mọi chỗ; viewBox 24 cho cả bộ
+     nên nét dày như nhau dù nút to nhỏ khác nhau. -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+  <symbol id="i-kbd" viewBox="0 0 24 24">
+    <rect x="2" y="6" width="20" height="13" rx="2.5"/>
+    <path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M6 13.5h.01M10 13.5h.01M14 13.5h.01M18 13.5h.01M8 16.5h8"/>
+  </symbol>
+  <symbol id="i-eye" viewBox="0 0 24 24">
+    <path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12Z"/>
+    <circle cx="12" cy="12" r="2.6"/>
+  </symbol>
+  <symbol id="i-dl" viewBox="0 0 24 24">
+    <path d="M12 3v11m0 0 4-4m-4 4-4-4M4 18.5h16"/>
+  </symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
+  <symbol id="i-dice" viewBox="0 0 24 24">
+    <rect x="3.5" y="3.5" width="17" height="17" rx="3.5"/>
+    <path d="M8.5 8.5h.01M15.5 8.5h.01M12 12h.01M8.5 15.5h.01M15.5 15.5h.01"/>
+  </symbol>
+  <symbol id="i-spark" viewBox="0 0 24 24">
+    <path d="M12 3.5 13.9 9l5.6 2-5.6 2-1.9 5.5L10.1 13 4.5 11l5.6-2z"/>
+    <path d="M18.5 3.5v3M17 5h3"/>
+  </symbol>
+</defs></svg>
+
+<div id="busy" role="status" aria-live="polite" aria-hidden="true">
+  <div id="busyBox">
+    <div id="busySpin"></div>
+    <div id="busyText">Đang dò phím…</div>
+    <div id="busySub"></div>
+    <div id="busyBar"><i></i></div>
+  </div>
+</div>
+
 <header>
-  <h1>⌨️ Keyboard Splitter <small>tách từng phím từ ảnh bàn phím</small></h1>
+  <h1><svg class="ic" style="width:18px;height:18px;color:var(--accent2)"><use href="#i-kbd"/></svg>
+    Keyboard Splitter <small>tách từng phím từ ảnh bàn phím</small></h1>
   <span id="status">Nạp ảnh để bắt đầu.</span>
   <span class="grow"></span>
   <button id="btnPick">Chọn ảnh</button>
   <button id="btnDetect" class="primary" disabled>Dò phím tự động</button>
+  <label class="chk" title="Nạp ảnh xong là chạy dò luôn, khỏi bấm nút">
+    <input type="checkbox" id="autoRun"> Tự dò khi thêm ảnh</label>
   <input type="file" id="file" accept="image/*" hidden>
 </header>
 
 <main>
-  <div id="stage">
-    <div id="drop">
-      <div><b>Kéo thả ảnh bàn phím vào đây</b>
-        hoặc bấm “Chọn ảnh”, hoặc dán bằng <kbd>⌘V</kbd> / <kbd>Ctrl+V</kbd></div>
+  <div id="stageBox">
+    <div id="stage">
+      <div id="drop">
+        <div><b>Kéo thả ảnh bàn phím vào đây</b>
+          hoặc bấm “Chọn ảnh”, hoặc dán bằng <kbd>⌘V</kbd> / <kbd>Ctrl+V</kbd></div>
+      </div>
+      <div id="wrap">
+        <canvas id="src"></canvas>
+        <canvas id="overlay"></canvas>
+      </div>
     </div>
-    <div id="wrap">
-      <canvas id="src"></canvas>
-      <canvas id="overlay"></canvas>
+    <div id="pv" onclick="if(event.target===this)this.classList.remove('show')">
+      <div id="pvBox">
+        <img id="pvImg" alt="">
+        <div id="pvName"></div>
+        <div id="pvDim"></div>
+        <div class="row" style="justify-content:center;gap:8px">
+          <button id="pvDl"><svg class="ic"><use href="#i-dl"/></svg>Tải PNG</button>
+          <button id="pvClose" class="ghost">Đóng</button>
+        </div>
+      </div>
+    </div>
+    <div id="zoomHud" title="Cuộn có Ctrl/⌘ (hoặc chụm hai ngón) để phóng ảnh — giữ Space hoặc chuột giữa để kéo ảnh">
+      <button id="zoomOut" class="ghost">−</button>
+      <b id="zoomV">100%</b>
+      <button id="zoomIn" class="ghost">+</button>
+      <button id="zoomFit" class="ghost">Vừa khung</button>
     </div>
   </div>
 
@@ -148,16 +269,49 @@
         <div class="row"><span id="aiExtraLbl">Độ phân giải</span>
           <input type="text" id="aiExtra" style="flex:1"></div>
         <div class="row hint" id="aiProvNote"></div>
+        <div class="row"><span>Cách sinh</span>
+          <select id="aiMode" style="flex:1">
+            <option value="text">Sinh ảnh mới từ chữ</option>
+            <option value="skin">Vẽ đè lên khung chuẩn</option>
+          </select></div>
+        <div class="row" id="aiTplRow" style="display:none">
+          <span>Ảnh khung</span>
+          <button id="aiTplPick" class="ghost">Chọn ảnh khung…</button>
+          <span class="hint" id="aiTplName" style="flex:1">chưa chọn</span>
+          <input type="file" id="aiTplFile" accept="image/*" hidden></div>
+        <div class="row hint" id="aiModeNote"></div>
         <div class="row"><span>Chủ đề</span>
           <select id="aiTheme" style="flex:1"></select></div>
         <div class="row" id="aiCustomRow" style="display:none"><span>Tên chủ đề</span>
           <input type="text" id="aiCustom" placeholder="vd Cyberpunk Neon" style="flex:1"></div>
+        <div class="row"><span>Bảng màu</span>
+          <select id="aiPal" style="flex:1"></select>
+          <button id="aiPalDice" class="ghost iconbtn" title="Gieo bảng màu ngẫu nhiên"
+            aria-label="Gieo bảng màu ngẫu nhiên"><svg class="ic"><use href="#i-dice"/></svg></button></div>
+        <div class="row" id="aiPalPrev"></div>
+        <div class="row" id="aiPalEdit" style="display:none"></div>
+        <div class="row hint" id="aiPalNote"></div>
+        <div class="row" id="aiCapRow"><span>Kiểu phím</span>
+          <select id="aiCap" style="flex:1">
+            <option value="model">Keycap phím cơ — MODEL tự dựng khối lên khung phẳng</option>
+            <option value="flat">Phẳng — giữ nguyên như khung</option>
+            <option value="sculpted">Keycap phím cơ — khung đã có sẵn khối</option>
+          </select></div>
+        <div class="row hint" id="aiCapNote"></div>
+        <div class="row" id="aiGuideRow"><span>Mốc cắt</span>
+          <select id="aiGuide" style="flex:1">
+            <option value="">Không — cắt theo hình học đã biết</option>
+            <option value="bg">Nền khoá màu magenta (khuyên dùng)</option>
+            <option value="ring">Vòng magenta quanh phím</option>
+          </select></div>
+        <div class="row hint" id="aiGuideNote"></div>
         <div class="row"><span>Biến thể</span>
           <select id="aiVar" style="flex:1">
             <option value="base">Giống ảnh mẫu</option>
             <option value="rand">Ngẫu nhiên</option>
           </select>
-          <button id="aiDice" class="ghost" title="Gieo lại biến thể">🎲</button></div>
+          <button id="aiDice" class="ghost iconbtn" title="Gieo lại biến thể"
+            aria-label="Gieo lại biến thể"><svg class="ic"><use href="#i-dice"/></svg></button></div>
         <div class="row hint" id="aiVarNote"></div>
         <div class="row"><textarea id="aiPrompt" rows="9"></textarea></div>
         <div class="row">
@@ -165,7 +319,7 @@
           <button id="aiReset" class="ghost" style="flex:1">Dựng lại</button>
         </div>
         <div class="row"><button id="aiGo" class="primary" style="flex:1">
-          ✨ Tạo ảnh &amp; nạp vào công cụ</button></div>
+          <svg class="ic"><use href="#i-spark"/></svg>Tạo ảnh &amp; nạp vào công cụ</button></div>
         <div class="row aimsg" id="aiMsg">Sinh ảnh xong sẽ tự nạp và dò phím luôn.</div>
       </div>
     </details>
@@ -195,7 +349,7 @@
       <div class="row"><span>Phím nhỏ nhất</span>
         <input type="range" id="minSide" min="4" max="120" value="14"><b id="minSideV">14</b></div>
       <div class="row"><span>Số phím mỗi hàng</span>
-        <input type="text" id="rowSpec" placeholder="vd 9-11-10-9-9-5" style="flex:1"></div>
+        <input type="text" id="rowSpec" placeholder="vd 10-9-9-5" style="flex:1"></div>
       <div class="row hint">Bỏ trống thì máy tự đoán. Điền vào (đếm từ hàng trên
         cùng xuống) thì máy chỉ nhận tổ hợp tham số nào ra đúng cấu trúc đó —
         chắc ăn hơn hẳn với ảnh khó.</div>
@@ -257,14 +411,20 @@
         <input type="range" id="feather" min="0" max="5" value="0"><b id="featherV">0</b></div>
       <div class="row"><label class="chk"><input type="checkbox" id="decon" checked>
         Khử ám màu nền ở mép</label></div>
+      <div class="row"><label class="chk"><input type="checkbox" id="keepShadow">
+        Giữ bóng đổ (đen bán trong suốt)</label></div>
+      <div class="row hint" id="shadowNote">Mặt nạ chỉ ôm thân phím nên phím cắt ra
+        mất bóng, nhìn bẹt hơn ảnh gốc. Bật ô này thì bóng được giữ lại dưới dạng
+        <b>đen bán trong suốt</b> — ghép lên nền sáng hay tối đều ra đúng, vì bóng
+        thật vốn là phép nhân tối chứ không phải một màu cố định.</div>
       <div class="row hint">Bấm “PNG” ở mỗi dòng để tải riêng từng phím.</div>
       </div>
     </details>
    </div>
 
    <div id="dlbar">
-     <button id="btnZip" disabled>⬇︎ Tải ZIP — mỗi phím 1 PNG</button>
-     <button id="btnSprite" disabled>⬇︎ Tải sprite sheet + JSON</button>
+     <button id="btnZip" disabled><svg class="ic"><use href="#i-dl"/></svg>Tải ZIP — mỗi phím 1 PNG</button>
+     <button id="btnSprite" disabled><svg class="ic"><use href="#i-dl"/></svg>Tải sprite sheet + JSON</button>
    </div>
   </aside>
 </main>
@@ -287,6 +447,8 @@ let manualBg = null;      // màu nền do người dùng hút bằng ống hút
 let bgLabel = '';
 let picking = false;
 let maskPreview = null;
+let CHROMA_STATE = false; // 'bg' | 'ring' | false — ảnh nạp vào có magenta không
+let TRUE_BG = null;       // màu vành ngoài ảnh — nền theo tiên đề, không qua bầu chọn
 
 const $ = id => document.getElementById(id);
 const srcCv = $('src'), ovCv = $('overlay');
@@ -302,14 +464,20 @@ function loadImage(src, after){
   im.onload = () => {
     img = im;
     const flat = paintSource(im);
+    const chroma = dechromaSource();
+    CHROMA_STATE = chroma;             // renderKey cần biết nguồn ảnh có magenta
     prepareLuminance();
     $('drop').classList.add('hidden');
     $('wrap').style.display = 'block';
     syncOverlaySize();
     keys = []; selected = -1; marked.clear(); maskPreview = null; SIL = null;
     renderList(); drawOverlay();
+    zoom = 1; applyZoom();          // ảnh mới thì về vừa khung
     $('btnDetect').disabled = false;
-    const notes = [flat && 'đã ghép nền cho vùng trong suốt', framed && 'đã gọt khung viền']
+    const notes = [flat && 'đã ghép nền cho vùng trong suốt',
+                   chroma === 'bg' && 'đã tách nền khoá màu magenta → nền xám',
+                   chroma === 'ring' && 'đã trung hoà vòng dấu magenta',
+                   framed && 'đã gọt khung viền']
       .filter(Boolean).join(' · ');
     setStatus(`Ảnh ${W()}×${H()}px${notes ? ' — ' + notes : ''} — bấm “Dò phím tự động”.`);
     after?.();
@@ -347,6 +515,184 @@ function paintSource(im){
   return clear;
 }
 
+/* ═══════════════ nền khoá màu (chroma key) ═══════════════
+   Ảnh sinh từ khung `make-frame.js --bg '#FF00FF'` có nền magenta. Máy dò của
+   web chấm theo khoảng-cách-tới-nền nên tự nó vẫn dò được — nhưng phím CẮT RA
+   sẽ dính viền hồng ở mép, vì dải pha phím↔magenta nằm ngay trong biên dạng.
+   Đây từng là đúng lỗi người dùng gặp khi export.
+
+   Nên tách nền NGAY LÚC NẠP: nhận diện nền chroma, khử nó, ghép ảnh lại trên
+   nền xám phẳng #7C7C7C. Mọi thứ phía sau — dò, mặt nạ, cắt, export — chạy
+   nguyên xi trên một ảnh nền xám sạch, không phải học thêm khái niệm nào.
+
+   Hai bài học từ bản CLI, trả giá bằng đo đạc chứ không phải suy đoán:
+   - Thước "có phải nền" phải BẤT BIẾN VỚI ĐỘ TỐI: (min(hai kênh mạnh) − kênh
+     yếu) / min(hai kênh mạnh). Bóng đổ làm magenta tối đi nhưng tỉ lệ kênh
+     giữ nguyên, nên bóng vẫn bị nhận là nền — đúng thứ muốn.
+   - KHÔNG khử ám nền bằng phép chia cho alpha: nền magenta lệch quá xa màu
+     phím, alpha sai vài phần trăm là phép chia thổi thành mảng màu (đo: ám
+     hồng p99 từ 10 vọt 87). Thay bằng KÉO MÀU: pixel mép lấy màu pixel đặc
+     gần nhất rồi ghép lên xám theo alpha — không phép chia, không đường nào
+     sinh artifact. */
+/* Màu xám phẳng thay chỗ nền magenta. Là HẰNG SỐ dùng chung, vì phép gọt rìa
+   cuối renderKey nhận ra "pixel nền lọt vào thân phím" bằng cách so đúng ba
+   giá trị này — hai nơi lệch nhau một đơn vị là phép nhận diện đó câm. */
+const CHROMA_FILL = [124, 124, 124];
+
+function dechromaSource(){
+  const w = W(), h = H();
+  const id = sctx.getImageData(0, 0, w, h), d = id.data;
+  const m = 2, ch3 = [[], [], []];
+  for (let x = m; x < w - m; x += 2) for (const y of [m, h-1-m]){
+    const p = (y*w + x)*4; ch3[0].push(d[p]); ch3[1].push(d[p+1]); ch3[2].push(d[p+2]); }
+  for (let y = m; y < h - m; y += 2) for (const x of [m, w-1-m]){
+    const p = (y*w + x)*4; ch3[0].push(d[p]); ch3[1].push(d[p+1]); ch3[2].push(d[p+2]); }
+  const med = a => { a.sort((p, q) => p - q); return a[a.length >> 1]; };
+  const bc = ch3.map(med);
+  /* Kênh mạnh/yếu KHÔNG suy từ màu vành ảnh: với nền xám ba kênh xấp xỉ nhau,
+     min() chọn kênh theo nhiễu và vòng magenta thành vô hình — đã dính. Màu
+     khoá của hệ này là magenta cố định, tức R & B mạnh, G yếu, luôn luôn. */
+  const strong = [0, 2], weak = 1;
+
+  /* Thước "giống magenta tới đâu", BẤT BIẾN VỚI ĐỘ TỐI:
+     (min(R,B) − G) / min(R,B). Bóng đổ làm magenta tối đi nhưng tỉ lệ kênh
+     giữ nguyên, nên bóng vẫn đọc ra là nền.
+
+     NHÂN THÊM PHÉP KIỂM CÂN BẰNG min(R,B)/max(R,B) — thiếu nó là gốc của lỗi
+     "phím cắt ra bị rỗ chấm xám". Một mình cái tỉ lệ trên không phân biệt nổi
+     magenta với ĐỎ TỐI: mép tối của phím đỏ đo được rgb(102,0,28) → min(R,B)
+     = B = 28, G = 0, tỉ lệ ra 1.00 — cao hơn cả magenta thuần. Mẫu số bé thì
+     tỉ lệ bùng, thế là lác đác pixel giữa thân phím bị chấm là nền và sơn
+     phẳng #7C7C7C; đếm thật trên input/5.png: 386 chấm xám trong một phím.
+
+     Magenta thì R và B đều MẠNH và xấp xỉ nhau (nền ảnh mẫu 199,26,110 → cân
+     bằng 0.55; p5 của cả vành nền 0.54); đỏ thì R áp đảo B (0.17-0.31 ở đúng
+     dải pixel bị chấm nhầm). Hai đám tách bạch, cắt ở giữa và dốc mềm để dải
+     pha đỏ↔magenta không nhảy bậc. */
+  const N = w*h, vnA = new Float32Array(N);
+  for (let i2 = 0; i2 < N; i2++){
+    const p = i2*4, lo = Math.min(d[p], d[p+2]), hi = Math.max(d[p], d[p+2]);
+    const bal = Math.max(0, Math.min(1, (lo / Math.max(1, hi) - 0.33) / 0.12));
+    vnA[i2] = (lo - d[p+1]) / Math.max(1, lo) * bal;
+  }
+
+  /* Nhận nền khoá màu bằng TỈ LỆ, không bằng hiệu tuyệt đối. Model không trả
+     về đúng #FF00FF bao giờ: ảnh người dùng gửi có nền hồng sen rgb(199,28,111)
+     — hiệu min(R,B)−G = 83, HỤT ngưỡng 90 đúng 7 đơn vị, thế là cả đường tách
+     nền không chạy một dòng nào và phím cắt ra viền hồng nguyên vẹn. Đây mới
+     là gốc của cái viền, không phải phép gọt rìa ở cuối.
+     Tỉ lệ (min(R,B)−G)/min(R,B) là đúng thước mà cả hàm này đang dùng cho từng
+     pixel: magenta thuần 1.0, hồng sen kia 0.75, xám/kem/navy ≤ 0. Lấy 0.5 làm
+     ngưỡng thì mọi sắc hồng-tím đều vào, mà nền thường không cách nào chạm
+     tới. Hiệu tuyệt đối thì trói vào ĐỘ SÁNG của nền: nền hồng tối đi là hiệu
+     tụt, dù mắt vẫn thấy hồng chói. */
+  const bgLo = Math.min(bc[0], bc[2]);
+  const chromaBg = (bgLo - bc[1]) / Math.max(1, bgLo) >= 0.5;
+  if (!chromaBg){
+    /* Nền là xám/kem thường. Nhưng ảnh có thể mang VÒNG DẤU magenta trong khe
+       (khung --guide cũ) — máy dò ngưỡng thấy vòng "xa nền" và vỡ trận: đo
+       thật ra 43 phím thay vì 33. Vòng nằm ở nền nên trung hoà được không mất
+       gì: pixel rất-magenta sơn về đúng màu nền. */
+    let mg = new Uint8Array(N), nm = 0;
+    for (let i2 = 0; i2 < N; i2++) if (vnA[i2] > 0.4){ mg[i2] = 1; nm++; }
+    if (nm < N * 0.002) return false;                 // không có gì đáng kể
+
+    /* PHÍM HỒNG HỢP LỆ vs VÒNG DẤU — phân biệt bằng ĐỘ DÀY, không bằng màu.
+       Bảng màu của web có phím hồng thật (#FF2E88, vn≈0.66) trên nền xám; sơn
+       xám mọi thứ "rất magenta" là xoá mất phím của người ta. Vòng dấu thì
+       MẢNH (~4px): co mặt nạ 3px là vòng biến mất, còn phím đặc thì sống.
+       Phần sống sót còn nhiều nghĩa là magenta ở đây là PHÍM — không đụng. */
+    /* Số lượt co theo CỠ ẢNH, không phải hằng số: vòng dấu dày ~0.5% bề rộng
+       ảnh, tức ~10px ở ảnh 2048 — co 3px thì vòng to vẫn sống và bị nhận nhầm
+       là phím. Co ~1% cạnh ngắn thì vòng nào cũng chết mà phím (rộng ~10% bề
+       ngang) không suy suyển. */
+    const iters = Math.max(3, Math.round(Math.min(w, h) / 150));
+    let er = mg;
+    for (let it = 0; it < iters; it++){
+      const ne = new Uint8Array(N);
+      for (let y = 1; y < h-1; y++) for (let x = 1; x < w-1; x++){
+        const i2 = y*w + x;
+        ne[i2] = er[i2] && er[i2-1] && er[i2+1] && er[i2-w] && er[i2+w] ? 1 : 0;
+      }
+      er = ne;
+    }
+    let alive = 0;
+    for (let i2 = 0; i2 < N; i2++) alive += er[i2];
+    if (alive > nm * 0.10) return false;              // magenta dày → là phím thật
+
+    /* Chỉ sơn TRONG VÙNG QUANH VÒNG (lõi vòng nở 4px), không quét cả ảnh.
+       Sơn toàn ảnh từ ngưỡng thấp thì đốm nhiễu JPEG trên mặt phím cũng bị
+       sơn xám thành lỗ kim — đo thật: ảnh vòng JPEG tụt 33 → 31 phím. Trong
+       vùng thì sơn từ vn 0.10 để nuốt trọn dải pha (chừa lại là phím cắt ra
+       dính vành hồng nhạt, đỉnh 76); ngoài vùng thì không đụng một pixel. */
+    let rz = Uint8Array.from(mg);
+    for (let it = 0; it < 4; it++){
+      const nz = Uint8Array.from(rz);
+      for (let y = 1; y < h-1; y++) for (let x = 1; x < w-1; x++){
+        const i2 = y*w + x;
+        if (!rz[i2] && (rz[i2-1] || rz[i2+1] || rz[i2-w] || rz[i2+w])) nz[i2] = 1;
+      }
+      rz = nz;
+    }
+    for (let i2 = 0; i2 < N; i2++) if (rz[i2] && vnA[i2] > 0.10){
+      const t = Math.min(1, (vnA[i2] - 0.10) / 0.25);
+      for (let c = 0; c < 3; c++) d[i2*4+c] = Math.round(d[i2*4+c]*(1-t) + bc[c]*t);
+    }
+    sctx.putImageData(id, 0, 0);
+    return 'ring';
+  }
+
+  /* Nền chroma. Kim chỉ nam của cả khối này: NGƯỠNG MÀU ĐƠN THUẦN KHÔNG TÁCH
+     nổi "phím hơi ấm màu" (đỏ #E01B24 có vn≈0.25) khỏi "dải pha phím↔magenta"
+     (vn trải liên tục 0→0.77, chồng lên 0.25). Tách bằng KHÔNG GIAN: chỉ pixel
+     nằm trong vùng pha — sát nền — mới bị đụng tới; lòng phím dù màu gì cũng
+     để nguyên. */
+  const isBg = new Uint8Array(N);
+  for (let i2 = 0; i2 < N; i2++) isBg[i2] = vnA[i2] >= 0.6 ? 1 : 0;
+  // vùng pha = nở isBg ra 4px
+  let zone = Uint8Array.from(isBg);
+  /* 6 lượt nở, không phải 4: mép model vẽ mềm hơn mép tổng hợp, đo trên ảnh
+     nhoè 4px thì dải pha vươn ~5-6px khỏi biên nền. Nở hụt thì pixel pha ngoài
+     rìa vùng được coi là "lòng phím" và giữ nguyên màu hồng của nó. */
+  for (let it = 0; it < 6; it++){
+    const nz = Uint8Array.from(zone);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++){
+      if (zone[y*w+x]) continue;
+      if ((x > 0 && zone[y*w+x-1]) || (x < w-1 && zone[y*w+x+1]) ||
+          (y > 0 && zone[(y-1)*w+x]) || (y < h-1 && zone[(y+1)*w+x])) nz[y*w+x] = 1;
+    }
+    zone = nz;
+  }
+
+  const s2l = v => { const q = v/255; return q <= 0.04045 ? q/12.92 : Math.pow((q+0.055)/1.055, 2.4); };
+  const l2s = v => { const q = v <= 0.0031308 ? v*12.92 : 1.055*Math.pow(v, 1/2.4) - 0.055;
+    return Math.max(0, Math.min(255, Math.round(q*255))); };
+  const G = CHROMA_FILL, src = new Uint8ClampedArray(d);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++){
+    const i2 = y*w + x;
+    if (isBg[i2]){ d[i2*4] = G[0]; d[i2*4+1] = G[1]; d[i2*4+2] = G[2]; d[i2*4+3] = 255; continue; }
+    if (!zone[i2]) continue;                          // lòng phím: bất khả xâm phạm
+    /* Trong vùng pha: KÉO MÀU từ pixel phím chắc chắn gần nhất (ngoài vùng
+       pha) rồi ghép lên xám theo alpha. Không có phép chia cho alpha ở đây —
+       bài học CLI: nền magenta lệch xa màu phím tới mức alpha sai vài phần
+       trăm là phép chia thổi thành mảng màu (đo: ám hồng p99 10 → 87). */
+    const a2 = Math.max(0, Math.min(1, (0.75 - vnA[i2]) / 0.40));
+    let bx = -1, by = -1, bd = 1e9;
+    for (let dy = -8; dy <= 8; dy++) for (let dx = -8; dx <= 8; dx++){
+      const xx = x+dx, yy = y+dy;
+      if (xx < 0 || yy < 0 || xx >= w || yy >= h || zone[yy*w+xx]) continue;
+      const dd = dx*dx + dy*dy;
+      if (dd < bd){ bd = dd; bx = xx; by = yy; }
+    }
+    const sj = bx < 0 ? i2*4 : (by*w + bx)*4;
+    for (let c = 0; c < 3; c++)
+      d[i2*4+c] = l2s(s2l(src[sj+c])*a2 + s2l(G[c])*(1-a2));
+    d[i2*4+3] = 255;
+  }
+  sctx.putImageData(id, 0, 0);
+  return 'bg';
+}
+
 // trung vị màu của các pixel ĐỤC trên vành ngoài; null nếu vành gần như rỗng
 function opaqueRingColor(d, w, h){
   const m = 2, rr = [], gg = [], bb = [];
@@ -365,20 +711,124 @@ function opaqueRingColor(d, w, h){
 $('flat').onchange = () => {
   if (!img) return;
   paintSource(img);
+  CHROMA_STATE = dechromaSource();
   prepareLuminance();
   keys = []; selected = -1; marked.clear(); maskPreview = null; SIL = null;
   renderList(); drawOverlay();
   setStatus('Đã ghép lại nền — bấm “Dò phím tự động”.');
 };
+/* Bật "Tự dò khi thêm ảnh" thì mọi đường nạp ảnh (chọn file, kéo thả, dán)
+   đều bấm hộ nút dò ngay sau khi ảnh lên khung. Gọi qua .click() chứ không
+   gọi thẳng handler để dùng lại nguyên cái chốt `detecting` bên trong. */
+function autoRunDetect(){
+  if ($('autoRun').checked && !$('btnDetect').disabled) $('btnDetect').click();
+}
 function readFile(f){
   if (!f || !f.type.startsWith('image/')) return;
-  const r = new FileReader(); r.onload = e => loadImage(e.target.result); r.readAsDataURL(f);
+  const r = new FileReader();
+  r.onload = e => loadImage(e.target.result, autoRunDetect);
+  r.readAsDataURL(f);
 }
 function syncOverlaySize(){
   ovCv.style.width = srcCv.clientWidth + 'px';
   ovCv.style.height = srcCv.clientHeight + 'px';
 }
-addEventListener('resize', syncOverlaySize);
+
+/* ═════════════════════ zoom cục bộ vùng preview ═══════════════
+   Ctrl/⌘ + cuộn (và chụm hai ngón trên trackpad — trình duyệt gửi wheel kèm
+   ctrlKey) mặc định phóng CẢ TRANG. Ở đây chặn hẳn sự kiện đó trên #stage và
+   tự đổi bề rộng CSS của ảnh, nên chỉ mỗi khung preview to lên. Toạ độ chuột
+   → toạ độ ảnh đã đi qua getBoundingClientRect nên không phải sửa gì thêm. */
+const ZMIN = 0.1, ZMAX = 16;
+let zoom = 1;
+
+// bề rộng ảnh lúc zoom = 1: vừa khít #stage, không phóng quá kích thước gốc
+function fitWidth(){
+  const st = $('stage');
+  const avail = st.clientWidth - 40;            // padding 20px hai bên
+  return Math.max(40, Math.min(W(), avail));
+}
+function applyZoom(){
+  if (!img){ syncOverlaySize(); return; }
+  const w = Math.round(fitWidth() * zoom);
+  $('wrap').style.width = w + 'px';
+  srcCv.style.width = w + 'px';
+  syncOverlaySize();
+  drawOverlay();      // độ dày nét / cỡ chữ overlay tính theo clientWidth
+  $('zoomV').textContent = Math.round(w / W() * 100) + '%';
+}
+// phóng quanh một điểm màn hình: điểm đó phải đứng yên sau khi đổi tỉ lệ
+function zoomAt(mul, cx, cy){
+  const z0 = zoom;
+  zoom = Math.min(ZMAX, Math.max(ZMIN, zoom * mul));
+  if (zoom === z0) return;
+  const st = $('stage'), r0 = srcCv.getBoundingClientRect();
+  const px = (cx - r0.left) / r0.width, py = (cy - r0.top) / r0.height;
+  applyZoom();
+  const r1 = srcCv.getBoundingClientRect();
+  st.scrollLeft += r1.left + px * r1.width  - cx;
+  st.scrollTop  += r1.top  + py * r1.height - cy;
+}
+function zoomStep(mul){
+  const r = $('stage').getBoundingClientRect();
+  zoomAt(mul, r.left + r.width / 2, r.top + r.height / 2);
+}
+function zoomToFit(){ zoom = 1; applyZoom(); }
+
+$('stage').addEventListener('wheel', e => {
+  if (!img || !(e.ctrlKey || e.metaKey)) return;   // cuộn thường vẫn để trượt ảnh
+  e.preventDefault();
+  // deltaY chụm trackpad thì nhỏ và mượt, còn chuột nhảy từng nấc ~100 —
+  // kẹp lại để một nấc chuột không phóng vọt mấy lần
+  const d = Math.max(-50, Math.min(50, e.deltaY));
+  zoomAt(Math.exp(-d * 0.005), e.clientX, e.clientY);
+}, { passive:false });
+
+$('zoomIn').onclick  = () => zoomStep(1.25);
+$('zoomOut').onclick = () => zoomStep(1/1.25);
+$('zoomFit').onclick = zoomToFit;
+
+/* Ctrl/⌘ +, −, 0 cũng nên rơi vào ảnh chứ không phải zoom trình duyệt */
+addEventListener('keydown', e => {
+  if (!img || !(e.ctrlKey || e.metaKey)) return;
+  if (e.key === '+' || e.key === '=') { e.preventDefault(); zoomStep(1.25); }
+  else if (e.key === '-' || e.key === '_'){ e.preventDefault(); zoomStep(1/1.25); }
+  else if (e.key === '0')              { e.preventDefault(); zoomToFit(); }
+});
+
+/* Kéo ảnh: chuột trái đang dùng để vẽ khung phím, nên pan bằng chuột giữa
+   hoặc giữ Space. */
+let spaceHeld = false, panning = null;
+const stageEl = $('stage');
+// Space còn là phím bấm của nút/summary đang focus nên không cướp phím ở đó
+const formFocus = () =>
+  /^(INPUT|TEXTAREA|SELECT|BUTTON|SUMMARY)$/.test(document.activeElement.tagName);
+addEventListener('keydown', e => {
+  if (e.code === 'Space' && !formFocus() && !spaceHeld){
+    spaceHeld = true; stageEl.classList.add('pannable'); e.preventDefault();
+  }
+});
+addEventListener('keyup', e => {
+  if (e.code === 'Space'){ spaceHeld = false; stageEl.classList.remove('pannable'); }
+});
+stageEl.addEventListener('pointerdown', e => {
+  if (e.button !== 1 && !(e.button === 0 && spaceHeld)) return;
+  e.preventDefault(); e.stopPropagation();
+  panning = { x:e.clientX, y:e.clientY, l:stageEl.scrollLeft, t:stageEl.scrollTop };
+  stageEl.setPointerCapture(e.pointerId);
+  stageEl.classList.add('panning');
+}, true);
+stageEl.addEventListener('pointermove', e => {
+  if (!panning) return;
+  stageEl.scrollLeft = panning.l - (e.clientX - panning.x);
+  stageEl.scrollTop  = panning.t - (e.clientY - panning.y);
+});
+addEventListener('pointerup', () => {
+  if (!panning) return;
+  panning = null; stageEl.classList.remove('panning');
+});
+
+addEventListener('resize', applyZoom);
 
 $('btnPick').onclick = () => $('file').click();
 $('file').onchange = e => readFile(e.target.files[0]);
@@ -428,6 +878,14 @@ function prepareLuminance(){
   framed = !!(SMALL_R.ox || SMALL_R.oy);
 
   setBg(bgCandidates(SMALL_R)[0].c);
+
+  /* NỀN THẬT theo tiên đề vật lý: vành ngoài ảnh CHƯA gọt luôn là nền — phím
+     không bao giờ chạm mép ảnh. Khác với BGC (kết quả bầu chọn của sweep, có
+     thể bầu nhầm: đã thấy sweep chọn màu KEM CỦA PHÍM làm nền trên ảnh mà kem
+     chiếm đa số diện tích, và toàn bộ mặt nạ đảo ngược theo). Các phép kiểm
+     sức khoẻ mặt nạ phải neo vào đây, không neo vào BGC — neo vào BGC thì khi
+     BGC sai, chính phép kiểm cũng mù theo. */
+  TRUE_BG = ringMedian(SMALL, 0.004) || [124, 124, 124];
 }
 
 const lumOf = c => 0.299*c[0] + 0.587*c[1] + 0.114*c[2];
@@ -886,7 +1344,12 @@ const parseRowSpec = () => {
   return v.length >= 2 ? v.join('-') : null;
 };
 
-function autoDetect(tLow, minSide){
+/* Nhả luồng một nhịp để trình duyệt kịp vẽ lại thanh tiến trình. setTimeout(0)
+   thực tế bị kẹp về ~4ms; nhả mỗi cặp (up, dn) nên tổng phí chỉ cỡ 0,1 giây,
+   đổi lại người dùng thấy được tiến độ thay vì màn hình đứng im cả phút. */
+const tick = () => new Promise(r => setTimeout(r, 0));
+
+async function autoDetect(tLow, minSide, onProg){
   const want = parseRowSpec();
   const ctx = SMALL_R, k = ctx.step || 1;
   const ms = Math.max(4, Math.round(minSide / k));
@@ -895,11 +1358,14 @@ function autoDetect(tLow, minSide){
   const cands = manualBg ? [{ c:manualBg, label:'chọn tay' }] : bgCandidates(SMALL);
   let best = null;
 
+  const total = cands.length * UPS.length * DNS.length;
+  let done = 0;
+
   for (const cand of cands){
     const bgl = lumOf(cand.c);
     const groups = new Map();
     for (const up of UPS)
-      for (const dn of DNS)
+      for (const dn of DNS){
         for (const rf of RFRACS)
          for (const sp of [false, true]){
           const boxes = detect(ctx, bgl, cand.c, up, dn, tLow, ms, rf, sp);
@@ -911,6 +1377,9 @@ function autoDetect(tLow, minSide){
           g.push({ up, dn, rf, sp, sc });
           groups.set(sig, g);
         }
+        onProg?.(++done, total, cand.label);
+        await tick();
+      }
     /* Trong CÙNG một ứng viên màu nền: chọn theo tính ổn định (chữ ký lặp lại
        nhiều lần nhất), điểm số chỉ phân định khi hoà — đúng như lý lẽ ở trên.
        Xếp theo điểm số là sai: ngưỡng `dn` quá cao làm mặt phím màu tối (xanh
@@ -948,19 +1417,51 @@ function autoDetect(tLow, minSide){
   return best;
 }
 
-$('btnDetect').onclick = () => {
-  if (!img) return;
+/* Lớp phủ loading. Giữ một cờ riêng thay vì đọc class, để bấm dò hai lần liên
+   tiếp không chồng hai lượt quét lên nhau. */
+let detecting = false;
+const busy = {
+  show(text){
+    $('busyText').textContent = text;
+    $('busySub').textContent = '';
+    $('busyBar').firstElementChild.style.width = '0%';
+    $('busy').classList.add('on');
+    $('busy').setAttribute('aria-hidden', 'false');
+  },
+  step(text, sub, frac){
+    $('busyText').textContent = text;
+    if (sub !== undefined) $('busySub').textContent = sub;
+    if (frac !== undefined)
+      $('busyBar').firstElementChild.style.width = Math.round(frac * 100) + '%';
+  },
+  hide(){
+    $('busy').classList.remove('on');
+    $('busy').setAttribute('aria-hidden', 'true');
+  },
+};
+
+$('btnDetect').onclick = async () => {
+  if (!img || detecting) return;
+  detecting = true;
+  $('btnDetect').disabled = true;
   setStatus('Đang phân tích…');
-  setTimeout(() => {
+  busy.show('Đang dò phím…');
+  await tick();                                  // để lớp phủ kịp hiện ra
+  try {
     const tLow = +$('loose').value, minSide = +$('minSide').value;
     let best = null, bestP = null, bestRF = 0, bestSP = false, matchFailed = false;
 
     if ($('auto').checked){
-      let r = autoDetect(tLow, minSide);
+      /* Quét tham số chiếm gần hết thời gian, nên nó lấy 90% thanh; phần dò lại
+         ở độ phân giải đầy đủ lấy 10% còn lại. */
+      const prog = (d, t, label) => busy.step('Đang quét tham số…',
+        `${d}/${t} tổ hợp · nền ${label}`, d / t * 0.9);
+      let r = await autoDetect(tLow, minSide, prog);
       if (!r && parseRowSpec()){
         matchFailed = true;
         $('rowSpec').value = '';           // không tổ hợp nào khớp → quay về tự đoán
-        r = autoDetect(tLow, minSide);
+        busy.show('Không khớp cấu trúc đã nhập — đang quét lại…');
+        r = await autoDetect(tLow, minSide, prog);
       }
       if (r){
         setBg(r.bg.c);
@@ -974,8 +1475,12 @@ $('btnDetect').onclick = () => {
       bestP = [+$('up').value, +$('dn').value];
     }
     // chạy lại ở độ phân giải đầy đủ với tham số đã chọn
+    busy.step('Đang dò ở độ phân giải đầy đủ…', 'bước này lâu nhất trên ảnh lớn', 0.92);
+    await tick();
     best = detect(IMG_R, BGL, BGC, bestP[0], bestP[1], tLow, minSide, bestRF, bestSP);
 
+    busy.step('Đang cắt phím…', '', 0.98);
+    await tick();
     keys = best || [];
     assignNames();
     selected = -1;
@@ -987,7 +1492,16 @@ $('btnDetect').onclick = () => {
         `${keys.length} phím / ${rows} hàng · nền ${bgLabel} · ngưỡng +${bestP[0]}/−${bestP[1]}`
       : 'Không tìm thấy phím — thử “Hút màu nền” rồi bấm dò lại.',
       keys.length ? 'ok' : 'err');
-  }, 20);
+  } catch (e){
+    /* Lỗi giữa chừng mà không bắt thì lớp phủ ở lại vĩnh viễn, người dùng
+       tưởng treo và không bấm được gì nữa. */
+    console.error(e);
+    setStatus('Dò phím lỗi: ' + (e && e.message || e), 'err');
+  } finally {
+    busy.hide();
+    detecting = false;
+    $('btnDetect').disabled = false;
+  }
 };
 
 ['up','dn','loose','minSide','erode','feather'].forEach(id =>
@@ -996,9 +1510,19 @@ $('showMask').onchange = () => { if ($('showMask').checked) refreshMaskPreview()
 ['erode','feather','loose'].forEach(id => $(id).addEventListener('change', () => {
   if ($('showMask').checked){ refreshMaskPreview(); drawOverlay(); }
 }));
+/* Mấy tuỳ chọn này chỉ đổi cách CẮT chứ không đổi kết quả dò, nên chỉ cần dựng
+   lại danh sách xem trước. Trước đây không nối gì, đổi tuỳ chọn xong phải bấm
+   dò lại mới thấy khác — dễ tưởng là tuỳ chọn không ăn. */
+['alphaMode','decon','keepShadow','erode','feather'].forEach(id =>
+  $(id).addEventListener('change', () => { if (keys.length) renderList(); }));
 $('auto').onchange = e =>
   document.querySelectorAll('.man').forEach(n => n.style.opacity = e.target.checked ? .45 : 1);
 $('auto').onchange({ target: $('auto') });
+
+// nhớ lựa chọn "tự dò khi thêm ảnh" qua các lần mở trang
+$('autoRun').checked = localStorage.getItem('ksplit.autorun') === '1';
+$('autoRun').onchange = e =>
+  localStorage.setItem('ksplit.autorun', e.target.checked ? '1' : '0');
 
 /* ═══════════════════ sắp hàng & đặt tên ══════════════════════ */
 function sortIntoRows(list){
@@ -1150,23 +1674,56 @@ function drawOverlay(){
   }
   const scale = W() / (srcCv.clientWidth || W());
   const lw = Math.max(1.5, 2 * scale), fs = Math.max(11, 13 * scale);
+  // ba hằng số màu dưới đây là bản canvas của --accent2 / --accent / --bg
+  const C_SEL = '#22d3ee', C_BOX = 'rgba(96,165,250,.95)', C_INK = '#0a0f1a';
   keys.forEach((k, i) => {
     const sel = i === selected || marked.has(i);
     octx.lineWidth = sel ? lw * 1.8 : lw;
-    octx.strokeStyle = sel ? '#5eead4' : 'rgba(139,124,246,.95)';
+    octx.strokeStyle = sel ? C_SEL : C_BOX;
     octx.strokeRect(k.x, k.y, k.w, k.h);
-    if (sel){ octx.fillStyle = 'rgba(94,234,212,.16)'; octx.fillRect(k.x, k.y, k.w, k.h); }
+    if (sel){ octx.fillStyle = 'rgba(34,211,238,.16)'; octx.fillRect(k.x, k.y, k.w, k.h); }
     octx.font = `600 ${fs}px -apple-system, sans-serif`;
     const label = k.name || '', tw = octx.measureText(label).width;
-    octx.fillStyle = sel ? '#5eead4' : 'rgba(139,124,246,.95)';
+    octx.fillStyle = sel ? C_SEL : C_BOX;
     octx.fillRect(k.x, k.y - fs - 5, tw + 8, fs + 5);
-    octx.fillStyle = '#11111a';
+    octx.fillStyle = C_INK;
     octx.fillText(label, k.x + 4, k.y - 5);
   });
+  if (selected >= 0 && keys[selected]) drawHandles(keys[selected], lw);
 }
 
+/* nút kéo 8 hướng quanh khung đang chọn */
+const HDIRS = ['nw','n','ne','e','se','s','sw','w'];
+const handlePos = (k, d) => ({
+  x: k.x + (d.includes('w') ? 0 : d.includes('e') ? k.w : k.w/2),
+  y: k.y + (d.includes('n') ? 0 : d.includes('s') ? k.h : k.h/2)
+});
+const HSIZE = () => Math.max(5, 7 * (W() / (srcCv.clientWidth || W())));
+function drawHandles(k, lw){
+  const s = HSIZE();
+  octx.lineWidth = Math.max(1, lw * 0.8);
+  HDIRS.forEach(d => {
+    const { x, y } = handlePos(k, d);
+    octx.fillStyle = '#22d3ee'; octx.strokeStyle = '#0a0f1a';
+    octx.fillRect(x - s/2, y - s/2, s, s);
+    octx.strokeRect(x - s/2, y - s/2, s, s);
+  });
+}
+function hitHandle(p, k){
+  if (!k) return null;
+  const s = HSIZE() * 1.4;
+  return HDIRS.find(d => {
+    const { x, y } = handlePos(k, d);
+    return Math.abs(p.x - x) <= s/2 && Math.abs(p.y - y) <= s/2;
+  }) || null;
+}
+const CURSOR = { nw:'nwse-resize', se:'nwse-resize', ne:'nesw-resize', sw:'nesw-resize',
+                 n:'ns-resize', s:'ns-resize', e:'ew-resize', w:'ew-resize' };
+
 /* ═════════════════ chọn / thêm / xoá thủ công ════════════════ */
-let dragging = null;
+let dragging = null;      // đang vẽ khung mới
+let editing  = null;      // đang di chuyển / co giãn khung đã chọn
+const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 function toImg(e){
   const r = ovCv.getBoundingClientRect();
   return { x: (e.clientX - r.left) * (W() / r.width),
@@ -1179,6 +1736,7 @@ $('btnPickBg').onclick = () => {
 };
 
 ovCv.addEventListener('mousedown', e => {
+  if (spaceHeld || e.button !== 0) return;      // đang kéo ảnh, không vẽ khung
   const p = toImg(e);
   if (picking){
     const i = ((p.y|0) * W() + (p.x|0)) * 4;
@@ -1189,27 +1747,70 @@ ovCv.addEventListener('mousedown', e => {
     setStatus(`Đã lấy nền rgb(${manualBg.join(',')}) — bấm “Dò phím tự động”.`);
     return;
   }
+  // kéo nút quanh khung đang chọn để chỉnh kích thước
+  const dir = selected >= 0 ? hitHandle(p, keys[selected]) : null;
+  if (dir){
+    const k = keys[selected];
+    editing = { dir, k, ox:p.x, oy:p.y, x:k.x, y:k.y, w:k.w, h:k.h, moved:false };
+    return;
+  }
   const hit = keys.findIndex(k => p.x>=k.x && p.x<=k.x+k.w && p.y>=k.y && p.y<=k.y+k.h);
   if (hit >= 0){
     if (e.shiftKey){
       marked.has(hit) ? marked.delete(hit) : marked.add(hit);
       selected = hit; syncEditButtons(); drawOverlay(); return;
     }
-    marked = new Set([hit]);
-    return select(hit);
+    marked = new Set([hit]); select(hit);
+    const k = keys[hit];
+    editing = { dir:'move', k, ox:p.x, oy:p.y, x:k.x, y:k.y, w:k.w, h:k.h, moved:false };
+    return;
   }
   dragging = { x0:p.x, y0:p.y };
 });
 ovCv.addEventListener('mousemove', e => {
-  if (!dragging) return;
   const p = toImg(e);
+  if (editing){
+    const d = editing, dx = p.x - d.ox, dy = p.y - d.oy;
+    if (Math.abs(dx) > 1 || Math.abs(dy) > 1) d.moved = true;
+    if (!d.moved) return;
+    const k = d.k, MIN = 4;
+    if (d.dir === 'move'){
+      k.x = Math.round(clamp(d.x + dx, -d.w, W())); k.y = Math.round(clamp(d.y + dy, -d.h, H()));
+    } else {
+      let x1 = d.x, y1 = d.y, x2 = d.x + d.w, y2 = d.y + d.h;
+      if (d.dir.includes('w')) x1 = Math.min(d.x + dx, x2 - MIN);
+      if (d.dir.includes('e')) x2 = Math.max(d.x + d.w + dx, x1 + MIN);
+      if (d.dir.includes('n')) y1 = Math.min(d.y + dy, y2 - MIN);
+      if (d.dir.includes('s')) y2 = Math.max(d.y + d.h + dy, y1 + MIN);
+      k.x = Math.round(x1); k.y = Math.round(y1);
+      k.w = Math.round(x2 - x1); k.h = Math.round(y2 - y1);
+    }
+    drawOverlay();
+    return;
+  }
+  if (!dragging){
+    ovCv.style.cursor = picking ? 'cell'
+      : (selected >= 0 && CURSOR[hitHandle(p, keys[selected])]) || 'crosshair';
+    return;
+  }
   drawOverlay();
-  octx.setLineDash([6,4]); octx.strokeStyle = '#5eead4'; octx.lineWidth = 2;
+  octx.setLineDash([6,4]); octx.strokeStyle = '#22d3ee'; octx.lineWidth = 2;
   octx.strokeRect(Math.min(dragging.x0,p.x), Math.min(dragging.y0,p.y),
                   Math.abs(p.x-dragging.x0), Math.abs(p.y-dragging.y0));
   octx.setLineDash([]);
 });
 addEventListener('mouseup', e => {
+  if (editing){
+    const d = editing; editing = null;
+    if (d.moved){
+      keys = sortIntoRows(keys);
+      selected = keys.indexOf(d.k);
+      marked = new Set([selected]);
+      syncEditButtons(); refreshIfMask(); renderList();
+    }
+    drawOverlay();
+    return;
+  }
   if (!dragging) return;
   const p = toImg(e), d = dragging; dragging = null;
   const x = Math.round(Math.min(d.x0, p.x)), y = Math.round(Math.min(d.y0, p.y));
@@ -1291,7 +1892,9 @@ function renderList(){
     }
     const el = document.createElement('div');
     el.className = 'keyrow' + (i === selected ? ' sel' : '');
-    el.onclick = ev => { if (!['INPUT','BUTTON'].includes(ev.target.tagName)) select(i); };
+    /* closest() chứ không phải tagName: nút giờ chứa <svg><use>, bấm trúng
+       icon thì ev.target là phần tử SVG chứ không phải BUTTON. */
+    el.onclick = ev => { if (!ev.target.closest('button,input')) select(i); };
 
     const idx = document.createElement('span');
     idx.className = 'idx'; idx.textContent = i + 1;
@@ -1301,14 +1904,23 @@ function renderList(){
     inp.onchange = () => { k.name = slug(inp.value); inp.value = k.name; drawOverlay(); };
     const dim = document.createElement('span');
     dim.className = 'dim'; dim.textContent = `${k.w}×${k.h}`;
+    const icon = id => `<svg class="ic"><use href="#${id}"/></svg>`;
+    const pv = document.createElement('button');
+    pv.className = 'iconbtn'; pv.innerHTML = icon('i-eye');
+    pv.title = 'Xem trước phím sẽ xuất';
+    pv.setAttribute('aria-label', pv.title);
+    pv.onclick = () => previewKey(k);
     const dl = document.createElement('button');
-    dl.textContent = 'PNG';
+    dl.innerHTML = icon('i-dl') + 'PNG';
+    dl.title = 'Tải riêng phím này';
     dl.onclick = () => downloadCanvas(renderKey(k), (k.name || 'key') + '.png');
     const rm = document.createElement('button');
-    rm.textContent = '✕';
+    rm.className = 'iconbtn danger'; rm.innerHTML = icon('i-x');
+    rm.title = 'Bỏ phím này';
+    rm.setAttribute('aria-label', rm.title);
     rm.onclick = () => removeKey(i);
 
-    el.append(idx, inp, dim, dl, rm);
+    el.append(idx, inp, dim, pv, dl, rm);
     list.appendChild(el);
   });
 }
@@ -1390,37 +2002,74 @@ function convexHull(comp, w, h){
   return lower.slice(0, -1).concat(upper.slice(0, -1));
 }
 
-/* Tô đa giác bằng ĐỘ PHỦ THẬT chứ không bật/tắt từng pixel.
-   Bản cũ làm tròn hai đầu mỗi hàng về số nguyên, nên cạnh cong hoá thành bậc
-   thang — đo trên phím "z" thấy mép trái nhảy tới 6px giữa hai hàng kề nhau.
-   Ở đây mỗi pixel lấy đúng phần diện tích nằm trong đa giác: bề ngang tính
-   giải tích, bề dọc lấy 4 lát cắt. Mép ra thoải đều, không cần bôi mờ sau đó
-   nữa — mà bôi mờ mới chính là thứ làm nhoè và ăn lẹm vào phím. */
+/* Alpha mép dựng bằng SDF THẬT của đa giác bao, không phải lấy mẫu phụ.
+
+   Bản trước tô bằng độ phủ quét dòng: bề ngang giải tích nhưng bề dọc chỉ 4
+   lát cắt — cạnh gần NGANG chỉ có 4 nấc xám, nhìn ra bậc thang mảnh. Muốn thêm
+   nấc thì tăng lát cắt, nhưng đó là đuổi theo tiệm cận một thứ có công thức
+   đóng: khoảng cách từ tâm pixel tới biên đa giác.
+
+   Với đa giác LỒI thì khoảng cách đó tính chính xác và rẻ: sd = max theo mọi
+   cạnh của khoảng-cách-tới-nửa-mặt-phẳng. Alpha = clamp(0.5 − sd, 0, 1) cho
+   dải chuyển đúng 1px, ĐẶT CHÍNH GIỮA biên — nửa trong nửa ngoài, nên mượt mà
+   không lẹm: đường alpha=0.5 trùng khít biên hình học, không xê dịch pixel nào.
+   (Đây cũng chính là cách hai bộ cắt CLI làm mép, giờ web cùng một chuẩn.)
+
+   SDF chỉ tính ở VÀNH BIÊN (pixel có hàng xóm khác giá trị sau lượt tô nhị
+   phân) — lòng phím và nền tô thẳng 1/0, không tốn công. */
 function fillHullAA(hull, w, h){
   const a = new Float32Array(w*h);
   if (!hull || hull.length < 3) return a;
-  const SS = 4;
+
+  // 1) tô nhị phân theo tâm pixel
   for (let y = 0; y < h; y++){
-    for (let s = 0; s < SS; s++){
-      const yy = y + (s + 0.5) / SS;
-      let lo = Infinity, hi = -Infinity;
-      for (let i = 0; i < hull.length; i++){
-        const [x1, y1] = hull[i], [x2, y2] = hull[(i+1) % hull.length];
-        if ((y1 <= yy && y2 > yy) || (y2 <= yy && y1 > yy)){
-          const x = x1 + (yy - y1) * (x2 - x1) / (y2 - y1);
-          if (x < lo) lo = x;
-          if (x > hi) hi = x;
-        }
-      }
-      if (lo >= hi) continue;
-      lo = Math.max(0, lo); hi = Math.min(w, hi);
-      for (let x = Math.floor(lo); x < Math.ceil(hi); x++){
-        const cov = Math.min(x+1, hi) - Math.max(x, lo);
-        if (cov > 0) a[y*w + x] += cov / SS;
+    const yy = y + 0.5; let lo = Infinity, hi = -Infinity;
+    for (let i2 = 0; i2 < hull.length; i2++){
+      const [x1, y1] = hull[i2], [x2, y2] = hull[(i2+1) % hull.length];
+      if ((y1 <= yy && y2 > yy) || (y2 <= yy && y1 > yy)){
+        const x = x1 + (yy - y1) * (x2 - x1) / (y2 - y1);
+        if (x < lo) lo = x;
+        if (x > hi) hi = x;
       }
     }
+    if (lo >= hi) continue;
+    for (let x = Math.max(0, Math.round(lo)); x < Math.min(w, Math.round(hi)); x++)
+      a[y*w + x] = 1;
   }
-  for (let i = 0; i < a.length; i++) if (a[i] > 1) a[i] = 1;
+
+  // 2) cạnh + pháp tuyến hướng ra ngoài (định hướng bằng trọng tâm, khỏi
+  //    phụ thuộc chiều đánh vòng của convexHull)
+  let gx = 0, gy = 0;
+  for (const [px, py] of hull){ gx += px; gy += py; }
+  gx /= hull.length; gy /= hull.length;
+  const E = [];
+  for (let i2 = 0; i2 < hull.length; i2++){
+    const A = hull[i2], B = hull[(i2+1) % hull.length];
+    const dx = B[0]-A[0], dy = B[1]-A[1], L = Math.hypot(dx, dy);
+    if (L < 1e-9) continue;
+    let nx = dy/L, ny = -dx/L;
+    if ((gx - A[0])*nx + (gy - A[1])*ny > 0){ nx = -nx; ny = -ny; }
+    E.push([A[0], A[1], nx, ny]);
+  }
+
+  // 3) SDF ở vành biên (8 hướng cho kín góc chéo)
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++){
+    const p = y*w + x, v = a[p];
+    let diff = false;
+    for (let dy = -1; dy <= 1 && !diff; dy++) for (let dx = -1; dx <= 1; dx++){
+      const xx = x+dx, yy = y+dy;
+      if (xx < 0 || yy < 0 || xx >= w || yy >= h){ if (v){ diff = true; break; } continue; }
+      if (a[yy*w + xx] !== v){ diff = true; break; }
+    }
+    if (!diff) continue;
+    let sd = -Infinity;
+    const px = x + 0.5, py = y + 0.5;
+    for (const [ax, ay, nx, ny] of E){
+      const dd = (px - ax)*nx + (py - ay)*ny;
+      if (dd > sd) sd = dd;
+    }
+    a[p] = Math.max(0, Math.min(1, 0.5 - sd));
+  }
   return a;
 }
 
@@ -1455,6 +2104,26 @@ function maskAlpha(k, pad = KEY_PAD){
         const sx = k.x - pad + x; if (sx < 0 || sx >= IW) continue;
         if (Math.abs(LUM[sy*IW + sx] - BGL) > tol) solid[y*w + x] = 1;
       }
+    }
+  }
+
+  /* Đóng lỗ kim TRƯỚC khi chọn mảng liên thông. Ảnh nhiễu (nén JPEG mạnh, ảnh
+     model hạt to) cho mặt nạ lỗ chỗ như muối tiêu — thành phần liên thông vỡ
+     thành trăm mảnh vụn và "mảng lớn nhất" chọn trúng một mảnh: phím cắt ra
+     thành một dải hẹp. Đã thấy tận mắt: phím 196px ra dải 43px, mà mọi phép
+     kiểm đếm-phím/lề đều không bắt được — chỉ nhìn ảnh mới thấy. Nở 1 rồi co 1
+     hàn các lỗ 1-2px, hình dạng mép không đổi. */
+  {
+    const dil = new Uint8Array(n);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++){
+      const p = y*w + x;
+      dil[p] = solid[p] || (x > 0 && solid[p-1]) || (x < w-1 && solid[p+1]) ||
+               (y > 0 && solid[p-w]) || (y < h-1 && solid[p+w]) ? 1 : 0;
+    }
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++){
+      const p = y*w + x;
+      solid[p] = dil[p] && (x <= 0 || dil[p-1]) && (x >= w-1 || dil[p+1]) &&
+                 (y <= 0 || dil[p-w]) && (y >= h-1 || dil[p+w]) ? 1 : 0;
     }
   }
 
@@ -1502,7 +2171,95 @@ function maskAlpha(k, pad = KEY_PAD){
   }
 
   // bao lồi của phần đã dọn chính là hình phím — xem chú thích ở convexHull
-  let a = fillHullAA(convexHull(clean, w, h), w, h);
+  /* Lưới an toàn: mặt nạ phủ dưới 50% hộp nghĩa là nó đã VỠ (phím màu rơi khỏi
+     ngưỡng, hoặc nhiễu xé nát) — bao lồi của một mặt nạ vỡ là hình rác. Lúc đó
+     rơi về SDF chữ nhật bo góc của CHÍNH HỘP dò được: đúng cách cả hai bộ cắt
+     CLI làm mép, và hộp dò thì đã qua phép kiểm tiền đề nên đáng tin hơn mặt
+     nạ. Mép SDF mượt sẵn, chuyển 1px đặt chính giữa biên — không lẹm. */
+  let cover = 0, bgIn = 0;
+  {
+    const IW = W(), IH = H();
+    for (let y = 0; y < h; y++){
+      const sy = k.y - pad + y; if (sy < 0 || sy >= IH) continue;
+      for (let x = 0; x < w; x++){
+        if (!clean[y*w + x]) continue;
+        cover++;
+        const sx = k.x - pad + x; if (sx < 0 || sx >= IW) continue;
+        const i2 = (sy*IW + sx)*4;
+        const tb = TRUE_BG || BGC;
+        if (Math.hypot(RGB[i2]-tb[0], RGB[i2+1]-tb[1], RGB[i2+2]-tb[2]) < 25) bgIn++;
+      }
+    }
+  }
+  let a;
+  /* Mặt nạ vỡ theo HAI chiều, phải chặn cả hai:
+     - vụn (<50% hộp): phím rơi khỏi ngưỡng silhouette, mảng lớn nhất chỉ là
+       một mảnh — bao lồi ra dải hẹp.
+     - tràn (>102% hộp): silhouette nuốt cả khe quanh phím, bao lồi ra nguyên
+       hộp vuông kèm dải nền — phím cắt ra vuông chằn chặn với vành xám.
+     - chứa NỀN (>8% pixel gần màu nền): mặt nạ ăn sang khe — kích thước nhìn
+       hợp lệ nhưng ruột lẫn một dải nền, phím cắt ra kèm mảng xám. Đây là kiểu
+       vỡ mà hai phép kiểm kích thước không thấy: đo tận mắt một mặt nạ 46k
+       pixel "đủ to" mà 35 cột bên trái toàn màu nền.
+     Mặt nạ phím lành nằm ~93-99% hộp (chữ nhật bo góc hụt bốn góc) và gần như
+     không chứa pixel màu nền. Ngoài các điều kiện đó thì hộp dò được đáng tin
+     hơn mặt nạ: cắt bằng SDF bo góc, mép mượt sẵn và không lẹm. */
+  if (cover < k.w * k.h * 0.5 || cover > k.w * k.h * 1.02 || bgIn > cover * 0.08){
+    /* Hộp dò đôi khi phình hơn phím thật (mép nhoè kéo biên ra) — SDF cắt đúng
+       hộp thì phím mang theo một dải nền. Nên ĐO lại hộp thật ngay trong cửa
+       sổ bằng khoảng-cách-tới-màu-nền, ngưỡng 45% của p95 — cùng công thức
+       capBoxInside đã kiểm bên CLI: bóng đổ tuy khác nền nhưng vẫn gần nền hơn
+       hẳn mặt phím nên bị loại. Đo hỏng (vùng rỗng/lệch tâm) thì mới lùi về
+       đúng hộp dò. */
+    let bx = pad, by = pad, bw2 = k.w, bh2 = k.h;
+    {
+      const IW = W(), dists = new Float32Array(n); const all = [];
+      for (let y = 0; y < h; y++){
+        const sy = k.y - pad + y; if (sy < 0 || sy >= H()) continue;
+        for (let x = 0; x < w; x++){
+          const sx = k.x - pad + x; if (sx < 0 || sx >= IW) continue;
+          const i2 = (sy*IW + sx)*4;
+          const tb = TRUE_BG || BGC;
+          const dd = Math.hypot(RGB[i2]-tb[0], RGB[i2+1]-tb[1], RGB[i2+2]-tb[2]);
+          dists[y*w + x] = dd; all.push(dd);
+        }
+      }
+      all.sort((u, v) => u - v);
+      const th = Math.max(25, all[Math.floor(all.length*0.95)] * 0.45);
+      /* Mảng liên thông LỚN NHẤT, không phải bbox của mọi pixel vượt ngưỡng —
+         cửa sổ rộng hơn phím nên hay lọt một lát phím hàng xóm ở mép; bbox
+         toàn cục nuốt luôn lát đó và hộp lại phình như cũ. */
+      const lab2 = new Int32Array(n), st2 = new Int32Array(n);
+      let best = null;
+      for (let s2 = 0; s2 < n; s2++){
+        if (dists[s2] <= th || lab2[s2]) continue;
+        let sp = 0; st2[sp++] = s2; lab2[s2] = 1;
+        let x0 = w, y0 = h, x1 = -1, y1 = -1, cnt = 0;
+        while (sp){
+          const i3 = st2[--sp], x = i3 % w, y = (i3 - x) / w; cnt++;
+          if (x < x0) x0 = x; if (x > x1) x1 = x;
+          if (y < y0) y0 = y; if (y > y1) y1 = y;
+          const nb = [x > 0 ? i3-1 : -1, x < w-1 ? i3+1 : -1, y > 0 ? i3-w : -1, y < h-1 ? i3+w : -1];
+          for (const j of nb) if (j >= 0 && dists[j] > th && !lab2[j]){ lab2[j] = 1; st2[sp++] = j; }
+        }
+        if (!best || cnt > best.cnt) best = { x0, y0, x1, y1, cnt };
+      }
+      if (best && best.cnt > k.w * k.h * 0.4 && best.x1 > best.x0 + 8 && best.y1 > best.y0 + 8){
+        bx = best.x0; by = best.y0; bw2 = best.x1 - best.x0 + 1; bh2 = best.y1 - best.y0 + 1;
+      }
+    }
+    a = new Float32Array(n);
+    const r = Math.min(bw2, bh2) * 0.16;
+    const sd2 = (px, py) => {
+      const qx = Math.abs(px - (bx + bw2/2)) - (bw2/2 - r);
+      const qy = Math.abs(py - (by + bh2/2)) - (bh2/2 - r);
+      return Math.hypot(Math.max(qx,0), Math.max(qy,0)) + Math.min(Math.max(qx,qy), 0) - r;
+    };
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++)
+      a[y*w + x] = Math.max(0, Math.min(1, 0.5 - sd2(x + 0.5, y + 0.5)));
+  } else {
+    a = fillHullAA(convexHull(clean, w, h), w, h);
+  }
 
   // 1. co viền
   for (let it = 0; it < erode; it++){
@@ -1525,10 +2282,16 @@ function maskAlpha(k, pad = KEY_PAD){
   return a;
 }
 
+/* Bóng đổ nằm NGOÀI thân phím nên lề 2px không với tới. Lấy lề theo cạnh ngắn
+   của phím để ảnh to ảnh nhỏ đều hợp lý, chặn trên 40px vì bóng trong ảnh mẫu
+   chỉ toả cỡ 10-20px. */
+const shadowPad = k => Math.max(6, Math.min(40, Math.round(Math.min(k.w, k.h) * 0.12)));
+
 function renderKey(k){
   const mode = $('alphaMode').value;
+  const wantShadow = mode === 'mask' && $('keepShadow').checked;
   // chỉ chế độ theo hình phím mới cần lề; hai chế độ kia cắt đúng khung
-  const pad = mode === 'mask' ? KEY_PAD : 0;
+  const pad = mode !== 'mask' ? 0 : wantShadow ? shadowPad(k) : KEY_PAD;
   const cw = Math.max(1, k.w + pad*2), ch = Math.max(1, k.h + pad*2);
   const c = document.createElement('canvas');
   c.width = cw; c.height = ch;
@@ -1544,6 +2307,7 @@ function renderKey(k){
     const a = maskAlpha(k, pad);
     const id = ctx.getImageData(0, 0, cw, ch);
     const dec = $('decon').checked;
+    const IW = W(), IH = H();
     for (let p = 0; p < cw * ch; p++){
       const av = a[p];
       const i = p*4;
@@ -1552,13 +2316,238 @@ function renderKey(k){
         for (let c2 = 0; c2 < 3; c2++)
           id.data[i+c2] = BGC[c2] + (id.data[i+c2] - BGC[c2]) / av;
       }
-      id.data[i+3] = Math.round(av * 255);
+      if (!wantShadow || av >= 0.98){ id.data[i+3] = Math.round(av * 255); continue; }
+
+      /* Bóng thật là phép NHÂN TỐI lên nền: src = nền × (1 − a). Đảo lại thì
+         a = 1 − src/nền, và lưu nó thành đen với đúng alpha đó. Nhờ vậy ghép
+         lên nền sáng hay tối đều ra bóng đúng — chứ chép nguyên pixel xám của
+         bóng thì ghép lên nền tối sẽ thành một mảng sáng lởm chởm. */
+      const x = p % cw, y = (p - x) / cw;
+      const sx = k.x - pad + x, sy = k.y - pad + y;
+      let aS = 0;
+      if (sx >= 0 && sy >= 0 && sx < IW && sy < IH){
+        /* Chỉ tính là bóng khi pixel KHÔNG thuộc thân phím nào. Khe giữa hai
+           phím chỉ 6-13px nên lề rộng chắc chắn liếm sang phím bên cạnh; phím
+           màu tối mà bị tính nhầm là bóng thì cắt ra dính một mảng đen. */
+        let inCap = 0;
+        if (SIL){
+          const mx = sx - SIL.ox, my = sy - SIL.oy;
+          if (mx >= 0 && my >= 0 && mx < SIL.w && my < SIL.h) inCap = SIL.m[my*SIL.w + mx];
+        }
+        if (!inCap && BGL > 0)
+          aS = Math.max(0, Math.min(1, 1 - LUM[sy*IW + sx] / BGL));
+      }
+      const outA = av + (1 - av) * aS;
+      if (outA <= 0){ id.data[i+3] = 0; continue; }
+      // phần thân phím nằm trên, phần bóng nằm dưới
+      const wk = av / outA;
+      for (let c2 = 0; c2 < 3; c2++) id.data[i+c2] = Math.round(id.data[i+c2] * wk);
+      id.data[i+3] = Math.round(outA * 255);
     }
     ctx.putImageData(id, 0, 0);
   }
+  /* ── gọt rìa magenta + chuẩn hoá lề 2px ──────────────────────────────────
+     Hai việc, làm ở ĐÂY — điểm mọi đường xuất (PNG lẻ, ZIP, sprite, preview)
+     đều đi qua — chứ không ở từng nút bấm.
+
+     RÌA HỒNG: dải pha phím↔magenta đôi khi bị mặt nạ tính là thân phím (ảnh
+     mép rất mềm, hoặc ảnh xử lý bằng bản web cũ), nên phím xuất ra viền hồng
+     và lề trong suốt bị chính cái viền đó ăn mất. Chỉ xử lý VÀNH SÁT MÉP alpha
+     (≤3px): độ trội magenta ex = min(R,B)−G so với mức p90 của LÕI phím —
+     ex vượt xa → pixel là rìa, cho trong suốt luôn; vượt nhẹ → kẹp màu về mức
+     lõi. Nhờ "so với chính lõi phím" mà phím hồng thật (lõi ex cao) và hoạ
+     tiết hồng giữa phím (không nằm sát mép) đều không bị đụng.
+
+     LỀ 2px: cắt lại canvas theo hộp alpha>0 rồi chừa đúng 2px mỗi phía — lề
+     đo từ pixel đục ngoài cùng, không phụ thuộc pad chụp ban đầu. */
+  if (mode === 'mask'){
+    const id2 = ctx.getImageData(0, 0, cw, ch), d2 = id2.data;
+    const NP = cw*ch;
+    /* Vành quét SÂU 12px cho mọi nguồn ảnh, và ngưỡng nhạy. Bản trước chia đôi
+       — ảnh chroma quét 10px, ảnh thường 3px — vì sợ xoá hoạ tiết hồng hợp lệ
+       của người ta. Cái sợ đó có thật nhưng chống bằng độ sâu là chống nhầm
+       chỗ: mép nhoè của ảnh model vươn quá 3px thường xuyên, nên ảnh thường
+       vẫn xuất ra viền hồng — đúng cái người dùng còn thấy sau bản sửa trước.
+       Thứ phân biệt RÌA với HOẠ TIẾT không phải độ sâu hay màu, mà là HÌNH:
+       rìa là một vành LIÊN TỤC bám lấy biên alpha, hoạ tiết là mảng nằm rời
+       trong lòng phím. Nên quét sâu, ngưỡng nhạy, rồi chỉ nhuộm những mảng
+       CHẠM biên (xem phép lọc theo liên thông bên dưới). */
+    const deep = 12;
+    let edge = new Uint8Array(NP);
+    for (let p2 = 0; p2 < NP; p2++) edge[p2] = d2[p2*4+3] < 128 ? 1 : 0;
+    for (let it = 0; it < deep; it++){
+      const ne = Uint8Array.from(edge);
+      for (let y = 0; y < ch; y++) for (let x = 0; x < cw; x++){
+        const p2 = y*cw + x;
+        if (!edge[p2] && ((x > 0 && edge[p2-1]) || (x < cw-1 && edge[p2+1]) ||
+                          (y > 0 && edge[p2-cw]) || (y < ch-1 && edge[p2+cw]))) ne[p2] = 1;
+      }
+      edge = ne;
+    }
+    /* Lõi lấy ở TÂM phím (hộp 50% giữa), không phải "phần ngoài vành" — mép
+       nhoè rộng thì phần ngoài vành vẫn nhiễm hồng và ngưỡng tự hỏng. */
+    const core = [];
+    const cx0 = cw*0.25|0, cx1 = cw*0.75|0, cy0 = ch*0.25|0, cy1 = ch*0.75|0;
+    for (let y = cy0; y < cy1; y++) for (let x = cx0; x < cx1; x++){
+      const p2 = y*cw + x;
+      if (d2[p2*4+3] > 250) core.push(Math.min(d2[p2*4], d2[p2*4+2]) - d2[p2*4+1]);
+    }
+    if (core.length > 50){
+      core.sort((u, v) => u - v);
+      const lim0 = core[Math.round(core.length*0.9)] + 8;
+      /* Ngưỡng TƯƠNG ĐỐI với lõi của chính phím đó, sàn 4 để nhiễu JPEG quanh
+         mức trung tính (±3) không bị gọi là hồng. Bản trước để sàn 25 cho ảnh
+         chroma là tự bịt mắt: đo trên ảnh mô phỏng nền magenta, vành hồng còn
+         sót đúng ex ≈ 19-25 — nằm gọn DƯỚI sàn nên không pixel nào bị coi là
+         bẩn và cái viền sống sót nguyên vẹn qua mọi phép gọt. */
+      const lim = Math.max(lim0, 4);
+      /* Chỉ đổi MÀU, tuyệt đối không đụng alpha. Bản đầu cho alpha=0 với pixel
+         hồng rõ — nghe hợp lý mà chính nó cắn lỗ răng cưa vào đường viền vừa
+         dựng mượt: alpha là HÌNH DẠNG, đục nó theo màu là phá hình. Pixel bẩn
+         giờ lấy màu phím sạch LOANG từ trong ra; alpha giữ nguyên nên biên
+         dạng không suy suyển một pixel.
+
+         Hai loại pixel phải nhuộm lại, và loại thứ hai mới là thủ phạm của cái
+         viền hồng người dùng còn thấy:
+         1. VÀNH ĐỤC ÁM HỒNG (ex > lim): dải pha bị mặt nạ tính là thân phím.
+         2. DẢI BÁN TRONG SUỐT (alpha < 250): màu ở đây là màu phím ĐÃ TRỘN nền
+            magenta ngay từ ảnh nguồn — trộn rồi thì không ngưỡng nào gỡ ra
+            được, mà PNG lại nhân nó với alpha khi ghép nên nó hiện lên đúng
+            thành một sợi chỉ hồng ôm trọn biên. Đây là lý do bản cũ vẫn sót
+            viền: nó chỉ xét loại 1.
+
+         Và phải LOANG chứ không kẹp: phép kẹp cũ chỉ hạ ex xuống đúng lim, mà
+         lim tối thiểu là 25 với ảnh chroma — 25 đơn vị magenta vẫn hồng rõ mắt
+         (đo trên ảnh mô phỏng: vành p99 = 25 chằn chặn, tức mọi pixel vành đều
+         nằm ngay ở trần kẹp). Loang một-pixel-mỗi-lượt còn rẻ hơn quét ô 17×17
+         cho từng pixel như bản cũ.
+
+         Chế độ giữ bóng thì KHÔNG nhuộm dải bán trong suốt: ở đó alpha thấp là
+         bóng đổ, màu đen của nó là cố ý — nhuộm màu phím lên là mất bóng. */
+      /* Loại thứ BA, và nó không hồng chút nào: ĐỐM NỀN LỌT VÀO THÂN PHÍM.
+         Nền chroma bị thay bằng xám PHẲNG tuyệt đối, nên một pixel trong ruột
+         phím trùng khít cả ba kênh với CHROMA_FILL thì theo tiên đề nó là nền
+         chứ không phải màu phím — ảnh model không bao giờ vẽ ra đúng ba số đó
+         hàng loạt. Vá chúng cùng đường loang với rìa hồng, khỏi thêm cơ chế.
+
+         Đây là lưới hứng, không phải phép sửa gốc: gốc nằm ở thước nhận nền
+         trong dechromaSource (xem phép kiểm cân bằng R/B ở đó). Cái còn rơi
+         tới đây chỉ là dăm pixel trên cung bo góc, nơi mặt nạ phình hơn phím
+         thật đúng một hai pixel.
+
+         Phím xám thật thì không mất gì: cả thân phím sẽ thành ứng viên, không
+         còn pixel "sạch" nào để loang, vòng vá dừng ngay lượt đầu. */
+      const fillC = CHROMA_STATE === 'bg' ? CHROMA_FILL : null;
+      const isFill = p2 => fillC && d2[p2*4] === fillC[0] &&
+                           d2[p2*4+1] === fillC[1] && d2[p2*4+2] === fillC[2];
+      const ok = new Uint8Array(NP), cand = new Uint8Array(NP), fill = new Uint8Array(NP);
+      for (let p2 = 0; p2 < NP; p2++){
+        const av = d2[p2*4+3];
+        if (!av) continue;
+        const ex = Math.min(d2[p2*4], d2[p2*4+2]) - d2[p2*4+1];
+        if (isFill(p2)) fill[p2] = 1;
+        if (fill[p2] || (edge[p2] && ex > lim) || (!wantShadow && av < 250)) cand[p2] = 1;
+        else if (av > 250 && ex <= lim) ok[p2] = 1;
+      }
+      /* Lọc theo LIÊN THÔNG — chốt an toàn cho phép quét sâu 12px + ngưỡng
+         nhạy ở trên. Chỉ nhuộm mảng ứng viên nào CHẠM biên alpha; hoạ tiết
+         hồng nằm rời trong lòng phím (quả mọng, hoa, chữ hồng) không chạm biên
+         nên không bị đụng dù rơi trúng vành quét. Ranh giới thật giữa "rìa" và
+         "hoạ tiết" nằm ở đây, chứ không ở ngưỡng màu. */
+      let todo = [];
+      {
+        const seen = new Uint8Array(NP), st = new Int32Array(NP);
+        for (let s = 0; s < NP; s++){
+          // mầm: ứng viên nằm ngay sát biên (tự nó trong mờ, hoặc kề pixel trong mờ)
+          if (!cand[s] || seen[s]) continue;
+          const sx = s % cw, sy = (s - sx) / cw;
+          // đốm nền tự nó là mầm: nó bẩn theo màu, không cần nằm sát biên
+          let touch = fill[s] || d2[s*4+3] < 250;
+          if (!touch)
+            for (const q of [sx > 0 ? s-1 : -1, sx < cw-1 ? s+1 : -1,
+                             sy > 0 ? s-cw : -1, sy < ch-1 ? s+cw : -1])
+              if (q >= 0 && d2[q*4+3] < 250){ touch = true; break; }
+          if (!touch) continue;
+          let sp = 0; st[sp++] = s; seen[s] = 1;
+          while (sp){
+            const p2 = st[--sp]; todo.push(p2);
+            const x = p2 % cw, y = (p2 - x) / cw;
+            for (const q of [x > 0 ? p2-1 : -1, x < cw-1 ? p2+1 : -1,
+                             y > 0 ? p2-cw : -1, y < ch-1 ? p2+cw : -1])
+              if (q >= 0 && cand[q] && !seen[q]){ seen[q] = 1; st[sp++] = q; }
+          }
+        }
+      }
+      /* Mỗi lượt chỉ duyệt DANH SÁCH pixel còn bẩn, không quét lại cả canvas:
+         vành bẩn chỉ vài phần trăm số pixel, mà phím dài (thanh cách 920px)
+         nhân với gần hai chục lượt thì quét toàn khung là tiền thật. */
+      const sr = Uint8ClampedArray.from(d2);
+      for (let it = 0; it < deep + 8 && todo.length; it++){
+        const nx = [], left = [];
+        for (const p2 of todo){
+          const x = p2 % cw, y = (p2 - x) / cw;
+          let r = 0, g = 0, b = 0, n2 = 0;
+          for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++){
+            const xx = x+dx, yy = y+dy;
+            if (xx < 0 || yy < 0 || xx >= cw || yy >= ch) continue;
+            const q = yy*cw + xx;
+            if (!ok[q]) continue;
+            r += sr[q*4]; g += sr[q*4+1]; b += sr[q*4+2]; n2++;
+          }
+          if (n2) nx.push(p2, r/n2, g/n2, b/n2); else left.push(p2);
+        }
+        if (!nx.length) break;
+        // ghi sau khi duyệt xong: trong một lượt, pixel bẩn không lấy màu của
+        // pixel bẩn vừa vá cùng lượt — nếu không màu sẽ trườn theo thứ tự quét
+        for (let i2 = 0; i2 < nx.length; i2 += 4){
+          const p2 = nx[i2];
+          d2[p2*4] = sr[p2*4] = nx[i2+1];
+          d2[p2*4+1] = sr[p2*4+1] = nx[i2+2];
+          d2[p2*4+2] = sr[p2*4+2] = nx[i2+3];
+          ok[p2] = 1;
+        }
+        todo = left;
+      }
+    }
+    // hộp alpha>0 → lề đúng 2px
+    let x0 = cw, y0 = ch, x1 = -1, y1 = -1;
+    for (let y = 0; y < ch; y++) for (let x = 0; x < cw; x++)
+      if (d2[(y*cw+x)*4+3]){ if (x < x0) x0 = x; if (x > x1) x1 = x;
+                             if (y < y0) y0 = y; if (y > y1) y1 = y; }
+    ctx.putImageData(id2, 0, 0);
+    if (x1 >= 0){
+      const M = 2, tw = x1-x0+1 + M*2, th = y1-y0+1 + M*2;
+      const c2 = document.createElement('canvas');
+      c2.width = tw; c2.height = th;
+      c2.getContext('2d').drawImage(c, x0 - M, y0 - M, tw, th, 0, 0, tw, th);
+      c2.pad = M;
+      c2.ox = k.x - pad + x0 - M;   // toạ độ gốc trong ảnh nguồn, cho metadata
+      c2.oy = k.y - pad + y0 - M;
+      return c2;
+    }
+  }
   c.pad = pad;                       // để bên xuất file ghi đúng vị trí gốc
+  c.ox = k.x - pad; c.oy = k.y - pad;
   return c;
 }
+
+/* Xem trước ĐÚNG file sẽ tải: đi qua chính renderKey — cùng mặt nạ, cùng gọt
+   rìa, cùng lề 2px — chứ không phải một bản vẽ lại gần giống. Preview mà lệch
+   file thật thì có cũng như không. */
+function previewKey(k){
+  const c = renderKey(k);
+  $('pvImg').src = c.toDataURL('image/png');
+  // phóng phím nhỏ lên cho nhìn rõ mép, nhưng không vượt khung
+  $('pvImg').style.width = Math.min(c.width * Math.max(1, Math.round(280/c.width)), 640) + 'px';
+  $('pvName').textContent = k.name || 'key';
+  $('pvDim').textContent = `${c.width}×${c.height}px — lề trong suốt ${c.pad}px`;
+  $('pvDl').onclick = () => downloadCanvas(renderKey(k), (k.name || 'key') + '.png');
+  $('pv').classList.add('show');
+}
+$('pvClose').onclick = () => $('pv').classList.remove('show');
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape') $('pv').classList.remove('show');
+});
 
 const toBlob = c => new Promise(res => c.toBlob(res, 'image/png'));
 function downloadBlob(blob, name){
@@ -1575,7 +2564,8 @@ $('btnZip').onclick = async () => {
   for (const k of keys){
     const c = renderKey(k);
     folder.file(`${k.name}.png`, await toBlob(c));
-    meta.keys.push({ name:k.name, row:k.row, file:{ w:c.width, h:c.height, pad:c.pad },
+    meta.keys.push({ name:k.name, row:k.row,
+                     file:{ w:c.width, h:c.height, pad:c.pad, originX:c.ox, originY:c.oy },
                      source:{ x:k.x, y:k.y, w:k.w, h:k.h } });
   }
   zip.file('metadata.json', JSON.stringify(meta, null, 2));
@@ -1618,92 +2608,193 @@ $('btnSprite').onclick = async () => {
 };
 
 /* ═════════════════════ sinh ảnh bàn phím bằng AI ═════════════════
-   Prompt được rút ngược từ hai ảnh mà công cụ dò đúng 53/53 phím. Phần
+   Bố cục đích là BÀN PHÍM ĐIỆN THOẠI 33 phím, 4 hàng 10-9-9-5, lấy từ
+   test_resource/frame-4-geometry.json — đo bằng máy dò trên input/4.jpeg. Phần
    "TECHNICAL CONSTRAINTS" mới là thứ quyết định dò được hay không — xem
    test_resource/PROMPT.md để biết mỗi ràng buộc chống lại kiểu hỏng nào. */
+/* Mỗi màu kèm mã hex, và mã đó đã được đo bằng đúng công thức của buildMask():
+   khoảng cách RGB tới nền #7C7C7C >= 120 (dưới ~90 là máy dò bắt đầu hỏng).
+   Không màu nào phải "tối" cả — máy dò nhận phím theo KHOẢNG CÁCH tới nền, nên
+   màu tươi rực cũng qua thoải mái, thường còn xa nền hơn màu thẫm.
+
+   NĂM màu chứ không phải ba. Bản cũ chỉ có base + A + B nên mọi bàn phím ra đều
+   là một nền + hai nhấn, nhìn đơn điệu; palette thật (colors.csv của
+   ui-ux-pro-max) đều 4-5 hue: primary, secondary, accent, highlight. Ở đây:
+     base  nền phím, chiếm phần lớn bàn phím
+     a     nhấn chính  — Shift / Backspace
+     b     nhấn phụ    — phím đổi chế độ / Enter
+     c     màu tương phản, dùng cho mảng vừa (một hàng, một khối, vài phím)
+     hi    màu điểm xuyết diện tích nhỏ — hoạ tiết, viền chỉ, glyph
+   Trục "phổ màu" quyết định dùng mấy màu trong số đó; phương án 0 chỉ dùng
+   base+a+b. */
 const THEMES = {
-  'Christmas':      ['warm cream','deep christmas red','dark pine green',
-    'gift, wreath, gingerbread man, tree, bauble, holly',
-    "Santa's sleigh flying over a snowy village at night",'soft claymation, hand-painted'],
-  'Halloween':      ['bone white','dark blood red','dark moss green',
-    'pumpkin, ghost, wreath of twigs, bare tree, bat, spider',
-    'moonlit graveyard with crooked headstones','storybook illustration, cobweb line art'],
-  'Sakura / Hanami':['pale ivory','deep plum','deep pine green',
-    'cherry blossom, koi, paper lantern, fan, origami crane, torii',
-    'river of falling petals under a night torii gate','delicate watercolour, gold linework'],
-  'Ocean / Tide':   ['sea-foam white','coral orange','deep teal',
-    'shell, starfish, coral, jellyfish, anchor, wave',
-    'whale breaching through a moonlit ocean','gouache, soft gradients'],
-  'Autumn / Harvest':['oat beige','burnt sienna','deep olive green',
-    'maple leaf, acorn, pumpkin, mushroom, chestnut, wheat',
-    'misty forest path buried in fallen leaves','textured paper illustration'],
-  'Space / Cosmos': ['off-white','magenta nebula','deep indigo',
-    'planet, rocket, astronaut, UFO, galaxy, comet',
-    'spiral galaxy over a crater-pocked moon','flat vector with soft glow'],
-  'Cyberpunk Neon': ['charcoal white','hot pink','electric violet',
-    'circuit chip, drone, hologram, katana, capsule, antenna',
-    'rainy neon megacity skyline at night','synthwave, chrome edges'],
-  'Cottagecore':    ['butter cream','terracotta','deep herb green',
-    'teapot, jam jar, hen, honeycomb, wildflower, basket',
-    'rolling meadow with a thatched cottage','pastel pencil, soft grain'],
-  'Retro Arcade':   ['bone white','cherry red','cobalt blue',
-    'joystick, pixel heart, cartridge, coin, ghost sprite, D-pad',
-    'pixel-art landscape with an 8-bit sunset','chunky pixel art with soft 3D shading'],
-  'Desert / Southwest':['sand ivory','rust clay','deep cactus green',
-    'cactus, sun, lizard, pottery, feather, agave',
-    'canyon at sunset with tall mesas','flat geometric, warm palette'],
-  'Nordic / Winter':['snow white','lingonberry red','deep navy blue',
-    'snowflake, reindeer, mitten, pine, sweater knit, cabin',
-    'aurora over a frozen fjord','scandinavian folk, geometric'],
-  'Botanical Lab':  ['paper white','deep rose red','forest green',
-    'monstera, fern, cactus, terrarium, watering can, seedling',
-    'greenhouse interior full of hanging plants','botanical plate illustration'],
-  'Sushi / Izakaya':['rice white','tuna red','deep matcha green',
-    'nigiri, ramen bowl, sake bottle, chopsticks, tamago, lantern',
-    'night alley of izakaya lanterns','thick-line cartoon, glossy'],
-  'Steampunk':      ['aged parchment','oxblood','dark verdigris teal',
-    'gear, goggles, airship, pocket watch, valve, key',
-    'brass airship over a clockwork city','etched engraving with metallic sheen'],
-  'Candy / Sweets': ['milk white','strawberry pink','deep jade green',
-    'lollipop, donut, cupcake, gummy bear, macaron, ice cream',
-    'candy landscape with chocolate rivers','glossy 3D render, bouncy shapes'],
+  'Christmas': {
+    base:'warm cream #F7E6C4', a:'vivid holly red #E01B24', b:'bright pine green #0A8F3C',
+    c:'warm gold #F2B705', hi:'icy blue #1FA8E8',
+    motif:'gift, wreath, gingerbread man, tree, bauble, holly',
+    scene:"Santa's sleigh flying over a snowy village at night",
+    style:'soft claymation, hand-painted' },
+  'Halloween': {
+    base:'bone white #F3E9D2', a:'blazing pumpkin orange #F4650C', b:'electric violet #7B2FF7',
+    c:'toxic lime #A3E019', hi:'deep teal #00A38C',
+    motif:'pumpkin, ghost, wreath of twigs, bare tree, bat, spider',
+    scene:'moonlit graveyard with crooked headstones',
+    style:'storybook illustration, cobweb line art' },
+  'Sakura / Hanami': {
+    base:'pale ivory #FBEFE9', a:'vivid sakura pink #F0568F', b:'vivid orchid purple #B31CC4',
+    c:'fresh leaf green #0FA83F', hi:'warm gold #F0B429',
+    motif:'cherry blossom, koi, paper lantern, fan, origami crane, torii',
+    scene:'river of falling petals under a night torii gate',
+    style:'delicate watercolour, gold linework' },
+  'Ocean / Tide': {
+    base:'sea-foam white #E6FAFF', a:'hot coral #FF5A48', b:'vivid teal #009EB4',
+    c:'sunny yellow #FFC531', hi:'deep navy #10367F',
+    motif:'shell, starfish, coral, jellyfish, anchor, wave',
+    scene:'whale breaching through a moonlit ocean',
+    style:'gouache, soft gradients' },
+  'Autumn / Harvest': {
+    base:'oat beige #F6E4C1', a:'burnt orange #E2551A', b:'deep olive green #3E6B0A',
+    c:'golden mustard #E8A200', hi:'berry red #C41E3A',
+    motif:'maple leaf, acorn, pumpkin, mushroom, chestnut, wheat',
+    scene:'misty forest path buried in fallen leaves',
+    style:'textured paper illustration' },
+  'Space / Cosmos': {
+    base:'deep space navy #171A3C', a:'magenta nebula #FF3EA5', b:'bright cyan #23D7F0',
+    c:'solar orange #FF8A1F', hi:'lime #B6F02A',
+    motif:'planet, rocket, astronaut, UFO, galaxy, comet',
+    scene:'spiral galaxy over a crater-pocked moon',
+    style:'flat vector with soft glow' },
+  'Cyberpunk Neon': {
+    base:'near-black charcoal #14111F', a:'hot pink #FF2E88', b:'electric cyan #00E8FF',
+    c:'acid lime #C6FF00', hi:'deep purple #7B2FF7',
+    motif:'circuit chip, drone, hologram, katana, capsule, antenna',
+    scene:'rainy neon megacity skyline at night',
+    style:'synthwave, chrome edges' },
+  'Cottagecore': {
+    base:'butter cream #FBEFC6', a:'warm terracotta #E2673A', b:'herb green #0B7A3B',
+    c:'honey gold #F0A81C', hi:'sky blue #2E9BE0',
+    motif:'teapot, jam jar, hen, honeycomb, wildflower, basket',
+    scene:'rolling meadow with a thatched cottage',
+    style:'pastel pencil, soft grain' },
+  'Retro Arcade': {
+    base:'bone white #F2ECE0', a:'cherry red #ED2B2B', b:'cobalt blue #1F4FE0',
+    c:'coin yellow #FFC400', hi:'pixel green #14C43C',
+    motif:'joystick, pixel heart, cartridge, coin, ghost sprite, D-pad',
+    scene:'pixel-art landscape with an 8-bit sunset',
+    style:'chunky pixel art with soft 3D shading' },
+  'Desert / Southwest': {
+    base:'sand ivory #F7E3BE', a:'rust clay #D9481F', b:'turquoise #00A9A5',
+    c:'sunset gold #F2A20C', hi:'sky blue #2E8FE0',
+    motif:'cactus, sun, lizard, pottery, feather, agave',
+    scene:'canyon at sunset with tall mesas',
+    style:'flat geometric, warm palette' },
+  'Nordic / Winter': {
+    base:'snow white #F2F6FA', a:'lingonberry red #D81E3C', b:'deep navy blue #16358C',
+    c:'ice blue #2FB5E0', hi:'warm gold #E8A93C',
+    motif:'snowflake, reindeer, mitten, pine, sweater knit, cabin',
+    scene:'aurora over a frozen fjord',
+    style:'scandinavian folk, geometric' },
+  'Botanical Lab': {
+    base:'paper white #F4F1E6', a:'deep rose red #E0355F', b:'forest green #026B2E',
+    c:'terracotta #D2622B', hi:'sunny yellow #F2C10D',
+    motif:'monstera, fern, cactus, terrarium, watering can, seedling',
+    scene:'greenhouse interior full of hanging plants',
+    style:'botanical plate illustration' },
+  'Sushi / Izakaya': {
+    base:'rice white #F7F2E6', a:'tuna red #E42B37', b:'bright matcha green #4FB000',
+    c:'deep indigo #1B34A8', hi:'salmon pink #FF7A5C',
+    motif:'nigiri, ramen bowl, sake bottle, chopsticks, tamago, lantern',
+    scene:'night alley of izakaya lanterns',
+    style:'thick-line cartoon, glossy' },
+  'Steampunk': {
+    base:'aged parchment #EFDFB8', a:'oxblood #8E1F22', b:'verdigris teal #009C93',
+    c:'brass gold #D99A15', hi:'copper #C25A1F',
+    motif:'gear, goggles, airship, pocket watch, valve, key',
+    scene:'brass airship over a clockwork city',
+    style:'etched engraving with metallic sheen' },
+  'Candy / Sweets': {
+    base:'milk white #FDF3F0', a:'strawberry pink #FF4D8D', b:'jade green #00B389',
+    c:'lemon yellow #FFD21F', hi:'sky blue #38B6FF',
+    motif:'lollipop, donut, cupcake, gummy bear, macaron, ice cream',
+    scene:'candy landscape with chocolate rivers',
+    style:'glossy 3D render, bouncy shapes' },
 };
 
-/* Sáu trục biến thể. Chúng chỉ đụng tới phần THẨM MỸ — chỗ đặt màu nhấn, chỗ
+/* Bảy trục biến thể. Chúng chỉ đụng tới phần THẨM MỸ — chỗ đặt màu nhấn, chỗ
    đặt hoạ tiết, cách vẽ glyph, dáng phím. Bộ khung mà máy dò dựa vào (nền xám,
-   không đế, khe hở, độ tương phản, đúng 9-11-10-9-9-5, không phối cảnh) thì
-   nằm ngoài, không trục nào chạm vào được.
-   Phương án số 0 của mọi trục = đúng bố cục của hai ảnh mẫu đã dò 53/53. */
+   không đế, khe hở, độ tương phản, đúng 10-9-9-5, không phối cảnh) thì nằm
+   ngoài, không trục nào chạm vào được.
+   Vai trò phím theo bố cục điện thoại: hàng 3 mở đầu bằng Shift và kết thúc
+   bằng Backspace; hàng 4 là phím đổi chế độ, một phím nhỏ, Space, một phím nhỏ
+   nữa, rồi Enter. Không có Ctrl và không có Fn — xem chú thích ở trục "nhấn
+   màu" để biết vai trò cũ ánh xạ sang phím nào. */
 const AX = {
   render: ['dáng phím', [
-    ['giống mẫu', 'soft 3D keycaps, gently rounded rectangles with a visible bevelled skirt, matte finish, even diffuse studio light from the upper left'],
+    ['giống mẫu', 'flat phone-keyboard keys: plain rounded rectangles of solid colour, no bevel, no relief, no gloss and no shadow, under flat even light'],
     ['lòng lõm',  'sculpted keycaps with a deep dished top and a tall bevelled skirt, satin finish, soft light from directly above'],
     ['chiclet',   'low-profile flat chiclet caps with a slight edge chamfer, smooth semi-matte finish, even light from the upper left'],
     ['men sứ',    'thick doubleshot caps with rounded shoulders and a soft ceramic sheen, light from the upper right'],
-    ['nhám lì',   'caps with a fine grained texture and a wide flat top, fully matte, flat even light with almost no shadow'],
+    ['nhám lì',   'caps with a fine grained texture and a wide flat top, fully matte, flat even light'],
   ]],
+  /* Ánh xạ vai trò phím sang bố cục điện thoại: bàn phím mobile không có Ctrl
+     và không có Fn, nên phím lệnh trái của hàng cuối (phím đổi chế độ, chỗ
+     iOS in "123") đóng vai Ctrl, còn hai phím nhỏ của hàng cuối — phím bên
+     cạnh nó và phím dấu chấm — đóng vai hai phím Fn mang vật trang trí. Bốn
+     phím lệnh lớn vì thế vẫn còn đủ bốn: Shift, Backspace, mode-switch, Enter. */
   accent: ['nhấn màu', [
-    ['giống mẫu', 'Shift and Backspace are accent A. Ctrl, Enter and any plain caps in row 1 are accent B. Every other cap is the light colour.'],
-    ['chia trái–phải', 'The caps on the left edge of the last two rows (Shift, Ctrl) are accent A; the caps on the right edge (Backspace, Enter) are accent B; any plain caps in row 1 are accent A. Every other cap is the light colour.'],
-    ['bốn phím lệnh', 'All four big modifiers — Shift, Backspace, Ctrl and Enter — are accent A. Any plain caps in row 1, and the spacebar, are accent B. Every other cap is the light colour.'],
-    ['viền ngoài', 'Every cap sitting on the outer edge of the board — the whole leftmost column, the whole rightmost column — is accent B, while Shift, Backspace, Ctrl and Enter are accent A. All caps in the interior are the light colour.'],
-    ['rải rác', 'Shift, Backspace, Ctrl and Enter are accent A. Any plain caps in row 1 are accent B, and so are five further single caps scattered at irregular positions across rows 2, 3 and 4. Every other cap is the light colour.'],
-    ['đảo sáng–tối', 'Inverted board: most caps are accent B, and the light colour appears only on Shift, Backspace, Ctrl, Enter, the spacebar and the six illustrated caps of row 1.'],
+    ['giống mẫu', 'Shift and Backspace are accent A. The mode-switch cap, Enter and any plain caps in row 1 are accent B. Every other cap is the base colour.'],
+    ['chia trái–phải', 'The caps on the left edge of the last two rows (Shift, the mode-switch cap) are accent A; the caps on the right edge (Backspace, Enter) are accent B; any plain caps in row 1 are accent A. Every other cap is the base colour.'],
+    ['bốn phím lệnh', 'All four big command caps — Shift, Backspace, the mode-switch cap and Enter — are accent A. Any plain caps in row 1, and the spacebar, are accent B. Every other cap is the base colour.'],
+    ['viền ngoài', 'Every cap sitting on the outer edge of the board — the whole leftmost column, the whole rightmost column — is accent B, while Shift, Backspace, the mode-switch cap and Enter are accent A. All caps in the interior are the base colour.'],
+    ['rải rác', 'Shift, Backspace, the mode-switch cap and Enter are accent A. Any plain caps in row 1 are accent B, and so are four further single caps scattered at irregular positions across rows 2 and 3. Every other cap is the base colour.'],
+    ['đảo sáng–tối', 'Inverted board: most caps are accent B, and the base colour appears only on Shift, Backspace, the mode-switch cap, Enter, the spacebar and the six illustrated caps of row 1.'],
   ]],
+  /* Hàng 1 của bố cục điện thoại là 10 phím ĐỀU NHAU (đo trên khung: 1.00–1.01u
+     cả mười, trải liền từ 1.5% tới 98.7% bề rộng ảnh). Khác bố cục desktop cũ ở
+     chỗ không còn phím trơn "to hơn" để lấp cho đủ bề rộng — mọi phím hàng 1
+     bằng nhau — nên các phương án dưới đây chỉ chia phím VẼ và phím TRƠN, tuyệt
+     đối không nhắc tới bề rộng khác nhau, kẻo model bóp méo hình học. */
   row1: ['hàng 1', [
-    ['giống mẫu', '6 keycaps, each showing ONE subject from this list and never two on the same cap — {M} — then a visible gap one keycap wide, then 3 completely plain caps, ending flush at the right edge'],
-    ['vẽ hết',    'all 9 keycaps illustrated, each showing ONE subject and never two on the same cap — {M} — with three of the subjects repeated in a different composition, ending flush at the right edge'],
-    ['đảo bên',   '3 completely plain caps first, then a visible gap one keycap wide, then 6 keycaps each showing ONE subject and never two on the same cap — {M} — ending flush at the right edge'],
-    ['xen kẽ',    'illustrated and plain caps alternating across the row — 5 illustrated caps, each showing ONE subject from this list and never two on the same cap — {M} — separated by 4 completely plain caps, ending flush at the right edge'],
-    ['kẹp giữa',  '2 completely plain caps, then 6 keycaps each showing ONE subject and never two on the same cap — {M} — then 1 completely plain cap, ending flush at the right edge'],
+    ['giống mẫu', '10 caps of equal width in one unbroken run spanning the full board width. The first 6 are illustrated, each showing ONE subject from this list and never two on the same cap — {M} — and the last 4 are completely plain. Every cap in the row is the same width, and the spacing between them is the same as in every other row.'],
+    ['vẽ hết',    'all 10 caps illustrated, each showing ONE subject and never two on the same cap — {M} — with four of the subjects repeated in a different composition. Equal widths, spanning the full board width, ending flush at the right edge'],
+    ['đảo bên',   '10 caps of equal width in one unbroken run spanning the full board width: first 4 completely plain caps, then 6 illustrated caps each showing ONE subject and never two on the same cap — {M} — ending flush at the right edge'],
+    ['xen kẽ',    'illustrated and plain caps alternating across the row — 5 illustrated caps, each showing ONE subject from this list and never two on the same cap — {M} — alternating with 5 completely plain caps, equal widths, spanning the full board width, ending flush at the right edge'],
+    ['kẹp giữa',  '10 caps of equal width in one unbroken run spanning the full board width: 2 completely plain caps, then 6 caps each showing ONE subject and never two on the same cap — {M} — then 2 completely plain caps, ending flush at the right edge'],
   ]],
+  /* Phổ màu: bản cũ chỉ có base + A + B nên bàn phím nào cũng "một nền hai
+     nhấn". Trục này quyết định dùng thêm C và HI tới đâu — nó CHỒNG LÊN trục
+     "nhấn màu" (A/B đặt ở đâu vẫn do trục kia quyết), nên hai trục không đá
+     nhau: trục kia chia phần, trục này thêm màu vào phần còn lại. */
+  spread: ['phổ màu', [
+    ['giống mẫu', 'Use only the base colour and accents A and B — no other colour anywhere on the board.'],
+    ['thêm màu C', 'On top of that placement, the whole of row 2 is accent C instead of the base colour.'],
+    ['mỗi hàng một màu', 'On top of that placement, each row gets its own cap colour for the caps that would otherwise be the base colour: the plain caps of row 1 stay base, row 2 is accent C, row 3 is accent B at low prominence. Rows keep their own colour consistently from left to right.'],
+    ['khối màu', 'On top of that placement, the board is divided into three vertical colour blocks: the leftmost third of the otherwise-base caps is accent C, the middle third stays base, the rightmost third is accent B. The block edges follow cap boundaries, never cut through a cap.'],
+    ['rải năm màu', 'On top of that placement, about eight of the otherwise-base caps, at irregular positions spread across rows 1, 2 and 3, are recoloured — roughly half of them accent C, the rest the highlight colour. No two recoloured caps are adjacent, so the board reads as confetti rather than as blocks.'],
+    ['chuyển sắc theo hàng', 'On top of that placement, the otherwise-base caps step through a colour ramp from top to bottom: row 1 base, row 2 mixed base and accent C, row 3 accent C mixed with the highlight colour. Every individual cap is one flat colour — the ramp happens cap to cap, never inside a cap.'],
+    ['viền phổ', 'On top of that placement, every cap on the outer ring of the board (whole first and last column, whole top and bottom row) is accent C, and the four corner caps of that ring are the highlight colour instead. All interior caps stay as placed.'],
+  ]],
+  /* Trang trí: bản cũ toàn "một hoạ tiết nhỏ ở góc phím", 6 phương án chỉ khác
+     nhau chỗ ĐẶT chứ không khác cách VẼ. Giờ mỗi phương án là một thủ pháp
+     trang trí riêng, và phủ được nhiều phím hơn.
+     An toàn với máy dò: hoạ tiết nằm gọn trong lòng phím thì không ảnh hưởng
+     gì, vì colSpan() đo KHOẢNG PHỦ từ pixel phím đầu tới pixel phím cuối chứ
+     không đếm pixel — hoa văn có rỗng ở giữa cũng không cắt đôi phím. Cái phải
+     cấm là hoạ tiết tràn ra khỏi mép phím và màu hoạ tiết trùng màu nền. */
   orn: ['trang trí', [
-    ['giống mẫu', 'A small {O} ornament sits in a corner of the first and last cap of rows 2, 3 and 4. Every other blank cap is completely plain.'],
-    ['rải rác',   'About eight blank caps at irregular positions across rows 2, 3, 4 and 5 each carry a small {O} ornament. Every other blank cap is completely plain.'],
+    ['giống mẫu', 'A small {O} ornament sits in a corner of the first and last blank cap of rows 2 and 3. Every other blank cap is completely plain.'],
+    ['rải rác',   'About eight blank caps at irregular positions across rows 1, 2 and 3 each carry a small {O} ornament. Every other blank cap is completely plain.'],
     ['sạch trơn', 'No ornaments at all: every blank cap is completely plain.'],
     ['bốn góc',   'Only the four corner caps of the whole board carry a small {O} ornament. Every other blank cap is completely plain.'],
-    ['một hàng',  'Every cap of row 3 carries a small {O} ornament. Every other blank cap is completely plain.'],
+    ['một hàng',  'Every blank cap of row 2 carries a small {O} ornament. Every other blank cap is completely plain.'],
     ['dày ở mép', 'Every cap in the leftmost and rightmost column carries a small {O} ornament. The caps in the interior are completely plain.'],
+    ['viền chỉ',  'Every blank cap carries a thin inset border line in the highlight colour, following the shape of the cap top and stopping well short of the cap edge. No other ornament.'],
+    ['chấm bi',   'Every blank cap carries a regular grid of small dots in the highlight colour across its top surface. Dots are evenly spaced and identical in size; none of them touches the cap edge.'],
+    ['nửa phím',  'Every blank cap is split by a clean diagonal: one half stays the cap colour, the other half is a flat wedge of accent C. The split runs corner to corner and every cap on the board splits the same way.'],
+    ['gạch chéo', 'Every blank cap carries two or three parallel diagonal stripes in the highlight colour running across its top, all caps sharing the same stripe angle and spacing.'],
+    ['huy hiệu nhỏ', 'Every blank cap carries a small centred circular badge in the highlight colour with a tiny {O} silhouette inside it, the same badge size on every cap.'],
+    ['hoa văn kín', 'Every blank cap is filled edge to edge with a dense repeating micro-pattern of tiny {O} shapes in the highlight colour — busy inside the cap, but stopping cleanly at the cap edge.'],
+    ['viền góc',  'Every blank cap carries a short right-angle bracket in the highlight colour tucked into two opposite corners, like a photo-corner marking.'],
   ]],
   space: ['phím Space', [
     ['giống mẫu', 'one wide panoramic illustration of {S}'],
@@ -1716,7 +2807,7 @@ const AX = {
     ['giống mẫu', 'Shift shows an outline arrow-up glyph, Backspace an outline backspace glyph, Enter an outline return glyph.'],
     ['vật thay glyph', 'Instead of standard glyphs, Shift, Backspace and Enter each show a themed object that reads as its function — something pointing up, something erasing, something turning back.'],
     ['đặc + hoạ tiết', 'Shift, Backspace and Enter show solid filled glyphs, each paired with a small theme ornament in a corner of the same cap.'],
-    ['bỏ trống',  'Shift, Backspace, Ctrl and Enter carry no glyph at all — they are plain accent caps.'],
+    ['bỏ trống',  'Shift, Backspace, the mode-switch cap and Enter carry no glyph at all — they are plain accent caps.'],
     ['đục lỗ',    'The glyphs on Shift, Backspace and Enter are drawn as if cut clean out of the cap, showing the theme colour through the opening.'],
   ]],
 };
@@ -1735,19 +2826,118 @@ const rollVariant = () => {
 const variantLabel = () =>
   AX_KEYS.map(k => `${AX[k][0]}: ${AX[k][1][variant[k]][0]}`).join(' · ');
 
+/* ── bảng màu ──────────────────────────────────────────────────────────────
+   NĂM màu (nền phím + bốn màu nhấn) tách hẳn khỏi chủ đề: chọn "Theo chủ đề"
+   thì lấy đúng bộ màu của theme như trước, còn lại thì đè lên. Mọi bộ dựng sẵn
+   đều đã kiểm khoảng cách tới nền #7C7C7C ≥ 120 — dưới ~90 thì máy dò bắt đầu
+   hỏng (xem test_resource/PROMPT.md).
+   Bản trước chỉ có ba màu, nên bảng màu nào cũng ra "một nền + hai nhấn". Hai
+   ô thêm vào là C (mảng vừa: một hàng, một khối) và HI (điểm xuyết: hoạ tiết,
+   viền chỉ, glyph) — trục "phổ màu" quyết định dùng tới đâu.
+   `deep plum #8A1B6B` của bản trước chỉ lệch nền 99 nên đã đổi sang #C41BA8. */
+const PALETTES = {
+  'Đỏ – lục cổ điển':  ['warm cream #F7E6C4','vivid holly red #E01B24','bright pine green #0A8F3C','warm gold #F2B705','icy blue #1FA8E8'],
+  'Cam – tím lễ hội':  ['bone white #F3E9D2','blazing pumpkin orange #F4650C','electric violet #7B2FF7','toxic lime #A3E019','deep teal #00A38C'],
+  'Hồng – lam ngọt':   ['milk white #FDF3F0','strawberry pink #FF4D8D','vivid teal #009EB4','lemon yellow #FFD21F','electric violet #7B2FF7'],
+  'Neon đêm':          ['near-black charcoal #14111F','hot pink #FF2E88','electric cyan #00E8FF','acid lime #C6FF00','bright violet #9B30FF'],
+  'Vũ trụ':            ['deep space navy #171A3C','magenta nebula #FF3EA5','bright cyan #23D7F0','solar orange #FF8A1F','lime #B6F02A'],
+  'Đất nung – lục':    ['sand ivory #F7E3BE','rust clay #D9481F','deep olive green #3E6B0A','sunset gold #F2A20C','turquoise #00A9A5'],
+  'Bắc Âu':            ['snow white #F2F6FA','lingonberry red #D81E3C','deep navy blue #16358C','ice blue #2FB5E0','warm gold #E8A93C'],
+  'Biển sâu':          ['sea-foam white #E6FAFF','hot coral #FF5A48','deep sapphire #123FA8','sunny yellow #FFC531','vivid teal #009EB4'],
+  'Cẩm thạch – đồng':  ['aged parchment #EFDFB8','oxblood #8E1F22','verdigris teal #009C93','brass gold #D99A15','copper #C25A1F'],
+  'Tím mận – vàng':    ['pale ivory #FBEFE9','vivid plum magenta #C41BA8','golden amber #C8860A','vivid orchid #B31CC4','fresh leaf green #0FA83F'],
+  'Đơn sắc lam':       ['ice white #EDF3FB','deep cobalt #1230B0','bright azure #0091E6','sky blue #37B6FF','deep indigo #10307A'],
+  'Đơn sắc đỏ':        ['linen white #F6EFE6','deep crimson #B0102A','bright vermilion #EF3B14','coral #FF7A5C','deep maroon #7A0D1E'],
+};
+/* ── chọn màu nền theo bộ màu ────────────────────────────────────────────────
+   Nền chỉ là GIÀN GIÁO: nó tồn tại để tách phím, còn thứ cần cuối cùng là danh
+   sách phím đã cắt. Nên nó không việc gì phải cố định — chọn riêng cho từng bộ
+   màu thì hơn hẳn.
+
+   Trước đây khoá cứng #7C7C7C với lý lẽ "xám trung tính cách xa cả màu sáng lẫn
+   màu tối". Đúng, nhưng đó là lời giải cho bài toán SAI: nó tối ưu cho *mọi*
+   bảng màu cùng lúc, trong khi một ảnh chỉ chứa đúng một bảng màu. Bài toán
+   đúng là: với 5 màu này, đặt nền ở đâu để màu GẦN NHẤT vẫn xa nhất?
+
+   Đo trên 15 theme + 12 bảng dựng sẵn: biên an toàn trung bình 133 → 180,
+   tệ nhất 121 → 136. Đa số bộ chọn nền tối (màu phím phần lớn sáng/bão hoà),
+   còn bộ tông tối như "Neon đêm", "Vũ trụ" thì chọn nền sáng — tự nó đảo chiều
+   đúng chỗ, thứ mà một hằng số không bao giờ làm được.
+
+   Chỉ đi dọc trục xám vì nền xám là thứ model dựng lại ổn định nhất; nền bão
+   hoà (#FF00FF cho điểm cao hơn nữa) hay bị model kéo màu đó vào tranh vẽ.
+   Chặn ở [8, 247] để tránh đen tuyệt đối / trắng tuyệt đối, chỗ mà nhiễu nhẹ
+   của model bị cắt cụt. */
+function pickBg(palHexes){
+  if (!palHexes || !palHexes.length) return '#7C7C7C';
+  const cols = palHexes.map(hex2rgb);
+  let bv = 124, bs = -1;
+  for (let v = 8; v <= 247; v++){
+    let m = Infinity;
+    for (const c of cols)
+      m = Math.min(m, Math.hypot(c[0] - v, c[1] - v, c[2] - v));
+    if (m > bs){ bs = m; bv = v; }
+  }
+  return '#' + bv.toString(16).padStart(2, '0').repeat(3).toUpperCase();
+}
+
+const HEX_RE = /#([0-9a-f]{6})\b/i;
+const palHex  = s => (s.match(HEX_RE) || ['#000000'])[0];
+const palName = s => s.replace(HEX_RE, '').trim() || 'colour';
+const hex2rgb = h => [1,3,5].map(i => parseInt(h.substr(i,2),16));
+const BG_RGB = [0x7C,0x7C,0x7C];
+/* Cùng phép đo mà máy dò dùng: khoảng cách Euclid trong RGB tới màu nền. */
+const bgDist = h => Math.round(Math.hypot(...hex2rgb(h).map((v,i) => v - BG_RGB[i])));
+const lum    = h => { const [r,g,b] = hex2rgb(h); return 0.299*r + 0.587*g + 0.114*b; };
+
+/* Đặt tên cho màu tự chọn — model đọc chữ tốt hơn đọc hex, mà bắt người dùng
+   tự nghĩ tên cho ba màu thì phiền. */
+const HUES = [[15,'red'],[45,'orange'],[70,'yellow'],[160,'green'],[200,'teal'],
+              [250,'blue'],[290,'violet'],[330,'magenta'],[360,'red']];
+function autoName(hex){
+  const [r,g,b] = hex2rgb(hex).map(v => v/255);
+  const mx = Math.max(r,g,b), mn = Math.min(r,g,b), d = mx - mn;
+  if (d < 0.08) return lum(hex) > 170 ? 'off-white' : lum(hex) > 90 ? 'stone grey' : 'near-black';
+  let h = 60 * (mx === r ? ((g-b)/d + 6) % 6 : mx === g ? (b-r)/d + 2 : (r-g)/d + 4);
+  const hue = HUES.find(x => h <= x[0])[1];
+  const L = lum(hex);
+  return (L > 200 ? 'pale ' : L > 140 ? 'bright ' : L > 70 ? 'vivid ' : 'deep ') + hue;
+}
+
+const PAL_SLOTS = [['base colour','Nền phím'],['accent A','Nhấn A'],['accent B','Nhấn B'],
+                   ['accent C','Nhấn C'],['highlight colour','Điểm xuyết']];
+const PAL_DEFAULT = ['#F7E6C4','#E01B24','#0A8F3C','#F2B705','#1FA8E8'];
+let customPal = PAL_DEFAULT.slice(), customPalName = PAL_SLOTS.map(() => '');
+
+/* Năm màu đang dùng, dạng "tên #HEX" — hoặc null nghĩa là để model tự chọn. */
+function curPalette(themeName){
+  const v = $('aiPal').value;
+  if (v === '__custom')
+    return customPal.map((h,i) => `${customPalName[i].trim() || autoName(h)} ${h}`);
+  if (PALETTES[v]) return PALETTES[v];
+  const t = THEMES[themeName];
+  return t ? [t.base, t.a, t.b, t.c, t.hi] : null;
+}
+
 function buildPrompt(name){
   const t = THEMES[name];
+  const pal = curPalette(name);
   /* Bảng màu chỉ ĐẶT TÊN ba màu; chỗ nào dùng màu nào thì để mục COLOUR
      PLACEMENT quyết, kẻo hai chỗ nói khác nhau. */
-  const palette = t
-    ? `Palette: light colour = ${t[0]}, accent A = ${t[1]}, accent B = ${t[2]}.\n` +
-      `Artwork style: ${t[5]}`
-    : `Palette: pick three colours that fit the theme — one light keycap colour, plus\n` +
-      `two deep saturated accents (accent A and accent B). None of the three may be\n` +
-      `grey or beige-grey.\nArtwork style: pick one that fits the theme and keep it consistent everywhere.`;
-  const motif = t ? t[3] : 'six distinct objects iconic to the theme, one per cap';
-  const scene = t ? t[4] : 'one wide panoramic scene of the theme';
-  const orn   = t ? t[3].split(',')[0].trim() : 'theme';
+  const style = t ? t.style : 'pick one that fits the theme and keep it consistent everywhere';
+  const palette = pal
+    ? `Palette — use these exact colours and no others:\n` +
+      pal.map((s, i) => `  ${PAL_SLOTS[i][0]} = ${s}`).join('\n') + '\n' +
+      `Artwork style: ${style}`
+    : `Palette: pick five colours that fit the theme — one base keycap colour, two\n` +
+      `main accents (A and B), one contrasting accent C for medium-sized areas, and\n` +
+      `one highlight colour for small details. Make them VIVID and saturated. None\n` +
+      `may be grey, beige-grey, muted, dusty or pastel, and none may sit at mid\n` +
+      `brightness with low saturation — see the contrast rule below.\n` +
+      `Artwork style: pick one that fits the theme and keep it consistent everywhere.`;
+  const motif = t ? t.motif : 'six distinct objects iconic to the theme, one per cap';
+  const scene = t ? t.scene : 'one wide panoramic scene of the theme';
+  const orn   = t ? t.motif.split(',')[0].trim() : 'theme';
   const ax = k => AX[k][1][variant[k]][1]
     .replace('{M}', motif).replace('{S}', scene).replace('{O}', orn);
   /* Dòng hàng 1 do biến thể sinh ra dài ngắn khác nhau; ngắt tay cho thẳng cột
@@ -1761,59 +2951,406 @@ function buildPrompt(name){
     if (line) out.push(line);
     return out.join('\n' + indent);
   };
+  /* Màu nền chọn riêng cho bộ màu này — xem pickBg(). Không có bảng màu cụ thể
+     thì lùi về xám trung tính, vì lúc đó chưa biết model sẽ chọn màu gì. */
+  const bgHex = pal ? pickBg(pal.map(palHex)) : '#7C7C7C';
+  /* Đã có bảng màu cụ thể thì nói thẳng mỗi màu nằm phía nào của nền — model
+     hay kéo màu về giữa thang sáng, mà giữa thang chính là chỗ phím biến mất. */
+  const palDir = pal
+    ? '\n  ' + wrap('Reproduce the palette colours exactly: ' +
+        pal.map((s, i) => `${PAL_SLOTS[i][0]} ${palHex(s)} clearly ` +
+          (lum(palHex(s)) > lum(bgHex) ? 'BRIGHTER' : 'DARKER') +
+          ' than the background').join(', ') + '.', '  ')
+    : '';
 
-  return `Top-down flat lay of a 53-key compact mechanical keyboard, keycaps only —
-no case, no frame, no plate, keycaps floating directly on the background.
+  return `Top-down product photo of a LOOSE SET of 33 individual keycaps, laid out
+on a flat sheet of grey paper in the shape of a phone keyboard layout. This is a
+keycap set that has NOT been installed on anything — there is no keyboard, no
+case, no frame, no plate, no tray, no base panel. The caps rest directly on the
+grey sheet and the grey sheet fills the entire image, edge to edge.
+
+THE CAPS ARE COMPLETELY BLANK. No letters, no numbers, no punctuation, no
+legends of any kind on any cap. Do not write A, B, C, Q, W, E, 1, 2, 3 or any
+other character anywhere. Only pictorial artwork and glyph symbols as described
+below.
 
 THEME: ${name}
 ${palette}
 
-LAYOUT — exactly 6 rows. This is a standard ANSI keyboard with the whole
-right-hand column removed. Every row spans the SAME total board width: rows 1,
-2, 3, 5 and 6 all begin at one common left edge and end at one common right
-edge, so a row holding fewer keys simply has wider keycaps. Row 4 is the only
-exception — inset by half a keycap on the left and on the right. No row is
-left-aligned with a ragged right edge, no row is left half-empty.
-  row 1 (9 keys):  ${wrap(ax('row1'), '                   ')}
-  row 2 (11 keys): the narrowest keycaps on the board — 11 of them, equal width,
-                   spanning the full board, otherwise plain
-  row 3 (10 keys): 10 equal 1u keycaps spanning the full board, otherwise plain
-  row 4 (9 keys):  9 equal 1u keycaps, inset half a keycap on both sides,
+LAYOUT — exactly 4 rows. This is a PHONE keyboard (mobile QWERTY): no function
+row, no number row, no arrow cluster, no right-hand column. Rows 1, 3 and 4 all
+begin at one common left edge and end at one common right edge; row 2 is the
+single exception — inset by half a keycap on the left and on the right. No row
+is left-aligned with a ragged right edge, no row is left half-empty. All four
+rows use caps of the SAME height and the vertical gaps between rows are equal.
+  row 1 (10 keys): ${wrap(ax('row1'), '                   ')}
+  row 2 (9 keys):  9 equal 1u keycaps, inset half a keycap on both sides,
                    otherwise plain
-  row 5 (9 keys):  Shift (1.5u), 7 plain 1u keycaps, Backspace (1.5u)
-                   — 10u, spanning the full board
-  row 6 (5 keys):  Ctrl (1.5u), Fn (1u, small themed object), Spacebar (5u),
-                   Fn (1u, small themed object), Enter (1.5u)
-                   — 10u, exactly as wide as row 5
+  row 3 (9 keys):  Shift (1.35u), 7 plain 1u keycaps, Backspace (1.35u)
+                   — spanning the full board width
+  row 4 (5 keys):  the mode-switch cap (1.3u), a small cap (1.3u, small themed
+                   object), the Spacebar (5.4u — by far the widest cap on the
+                   board), a small 1u cap, Enter (1.9u)
+                   — spanning the full board width
 
 COLOUR PLACEMENT: ${wrap(ax('accent'), '')}
+
+PALETTE SPREAD: ${wrap(ax('spread'), '')}
 
 DECORATION: ${wrap(ax('orn'), '')}
 ${wrap(ax('glyph'), '')}
 ${wrap('The spacebar carries ' + ax('space') + '.', '')}
 
-RENDER: ${wrap(ax('render') + ', subtle contact shadow directly under each cap. Clean product-render look.', '')}
+RENDER: ${wrap(ax('render') + '. Clean product-render look.', '')}
 
 TECHNICAL CONSTRAINTS (mandatory):
-- Background: flat, perfectly uniform neutral mid-grey #7C7C7C. No gradient, no
+- Background: flat, perfectly uniform neutral grey ${bgHex}. No gradient, no
   vignette, no texture, no glow, no reflections, no props.
-- Nothing behind the keycaps: no case, no plate, no tray, no panel, no shadow
-  slab. Between and around every cap there must be nothing but flat background.
+- NOTHING BEHIND OR AROUND THE KEYCAPS. No case, no plate, no tray, no panel,
+  no shadow slab, and above all NO ROUNDED RECTANGULAR SLAB sitting under the
+  caps. Do not draw a keyboard body of any colour, and do not frame the layout
+  with a border, a mat, a card or a darker surround. The flat grey runs from
+  the very left edge of the image to the very right edge, and from the top edge
+  to the bottom edge, with no other surface visible anywhere in the picture.
+  If you can see any shape behind the caps other than flat grey, it is wrong.
+- NO SHADOWS AT ALL. The keycaps cast nothing onto the background: no drop
+  shadow, no contact shadow, no ambient occlusion, no dark halo, no soft
+  darkening anywhere around a cap. The background stays exactly ${bgHex} right
+  up to the edge of every cap, and the cap edge is a clean hard boundary.
+  Shading, if the key style calls for any, exists only INSIDE a cap.
 - Every keycap clearly separated: an unbroken strip of pure background between
   neighbours, at least 8% of a key's width. Keys must never touch or overlap.
-- CONTRAST IS CRITICAL. Both accent colours must be DEEP AND SATURATED, clearly
-  darker than the #7C7C7C background — around #6B2737 or #24402C in depth. Never
-  muted, sage, slate, dusty, pastel or greyish: those land at the same brightness
-  as the background and the key disappears. The light keycap colour must likewise
-  be clearly brighter than the background, near #E8DFD2 or lighter.
-- The key counts per row are exact: 9, 11, 10, 9, 9, 5 — 53 keycaps in total.
-  Count each row before you draw. Rows 2, 3 and 4 must NOT end up with the same
-  number of caps as each other; row 2 has the most, row 4 the fewest.
+- Ornaments and artwork live ENTIRELY INSIDE their own cap. Nothing bleeds past
+  a cap edge, spans two caps, or trails into the gap between caps. Inside a cap
+  the artwork may be as busy as you like — dense patterns are fine — but no part
+  of an ornament may be the background grey ${bgHex} or anything close to it. A
+  cap may be split into two flat colours, but never by a grey, neutral or
+  washed-out band — a stripe at background brightness cutting across a cap makes
+  the cap read as two separate keys.
+- CONTRAST IS CRITICAL, and it is about DISTANCE FROM the background ${bgHex},
+  not about being dark. Every cap colour must sit far from that grey in RGB —
+  either much brighter, or strongly saturated. Bright vivid colours qualify just
+  as well as deep ones: #E01B24, #F4650C, #00E8FF and #FF2E88 are all excellent.
+  What kills the image is a colour that is BOTH mid-brightness AND low
+  saturation. So: never muted, sage, slate, dusty, ash, taupe, pastel, greyish
+  or washed-out — those land on top of the background and the keycap vanishes.
+  Mid greens, mid purples and mid browns are the usual offenders; push them
+  either vivid or deep, never leave them at the brightness of the background.
+  Saturation should read as poster-bright, not as a faded vintage print.${palDir}
+- The key counts per row are exact: 10, 9, 9, 5 — 33 keycaps in total. Count
+  each row before you draw. Row 1 has the most caps and row 4 the fewest; rows
+  2 and 3 hold the same number (9), but row 3 reaches the full board width
+  because its first and last caps are wide command caps, while row 2 is inset.
+- EXACTLY 33 caps and nothing else. No 34th cap, no spare cap, no stray cap
+  floating below the spacebar or off to one side, no puller, no switch, no
+  packaging, no decorative object anywhere in the image.
+- Rows 1, 3 and 4 all start at the same left edge and end at the same right
+  edge — measure it. A row with fewer caps uses WIDER caps to reach that same
+  edge; it never stops short and it never leaves a hole in the middle of the
+  row. Row 2 is the single exception: it is inset by half a cap on the left and
+  on the right, and it is inset by the SAME amount on both sides.
+- Vertical gaps between rows are roughly twice the horizontal gaps between
+  neighbouring caps in a row, and every row sits on its own clean horizontal
+  band — rows never interlock or overlap vertically.
 - Straight orthogonal grid. No perspective, no tilt, no rotation, no fisheye.
-- No letters, no numbers, no words anywhere on the keycaps.
+- No letters, no numbers, no words, no legends anywhere on the keycaps. This
+  is a blank keycap set: not one single alphanumeric character in the image.
 - No watermark, no logo, no signature, no caption anywhere in the image.
 - Margin of clean background around the whole keyboard.
 - Output at least 2000px on the long side.`;
+}
+
+/* ── mục SURFACE: mô tả ĐÚNG thứ ảnh khung đang có ───────────────────────────
+   Đây là mục dễ sai nhất của prompt vẽ đè, và sai kiểu im lặng. img2img SAO
+   CHÉP đổ khối của ảnh đầu vào; nên nếu khung phẳng mà prompt đòi keycap 3D thì
+   model phải tự bịa khối — bịa khối là dịch mép phím, mà dịch mép phím là mất
+   sạch lý do dùng khung. Ngược lại khung có chân vát mà prompt bắt giữ phẳng
+   thì model san phẳng đi, phí luôn cái khung vừa dựng.
+   Nên hai bản dưới đây KHÔNG phải hai lựa chọn thẩm mỹ tự do: phải chọn đúng
+   bản khớp với khung đã nạp. `make-frame.js --style` dựng khung nào thì ô
+   "Kiểu phím" chọn bản đó. */
+const capStyle = () => ($('aiCap') && $('aiCap').value) || 'model';
+/* Quy tắc vẽ hoạ tiết, phải khớp với mục SURFACE/RELIEF tương ứng.
+   Bản đầu gộp `model` và `sculpted` chung một nhánh và câu "Keep the existing
+   shading of every cap" đi vào cả hai — ở `model` thì câu đó TỰ MÂU THUẪN, vì
+   khung phẳng làm gì có shading nào để giữ. Model đọc một prompt vừa bảo "dựng
+   khối lên hình phẳng" vừa bảo "giữ nguyên khối đang có" thì nó chọn vế nào
+   cũng được, và ta mất quyền kiểm soát đúng thứ đang cố ép. */
+const ART_RULES = {
+model: `- Artwork is printed ON the moulded surface you have just built, so it rides the
+  same ramp as the face beneath it — very slightly deeper in tone toward the
+  upper-left shoulder, slightly lighter toward the lower-right. It never covers,
+  crosses or flattens the bevelled skirt: the skirt stays bare painted plastic.
+- The artwork is painted onto the cap, not floating above it: no drop shadow
+  under an ornament, no outline around it, no embossing of its own.`,
+
+flat: `- Artwork is printed flat ON the cap face, at full opacity, with no shading of
+  its own and no drop shadow under it. It stops well short of the cap outline so
+  a clean margin of cap colour runs all the way round it.
+- Keep every cap flat. Do not add relief, thickness, embossing or a 3D look to
+  a cap or to the artwork on it.`,
+
+sculpted: `- Artwork is printed ON the moulded surface, so it rides the same ramp as the
+  face beneath it — very slightly deeper in tone toward the upper-left shoulder,
+  slightly lighter toward the lower-right. It never covers, crosses or flattens
+  the bevelled skirt: the skirt stays bare painted plastic.
+- Keep the existing shading of every cap. Paint colour and artwork ON the caps,
+  do not flatten them.`,
+};
+
+/* Vòng dấu: mốc canh cho bước cắt, KHÔNG phải trang trí.
+   Bảo model TỰ VẼ một vòng đều quanh 33 phím là việc khó — nó đã không nghe nổi
+   "đừng vẽ bóng đổ" thì càng không vẽ nổi một vòng đúng bề rộng, đúng chỗ. Nên
+   vòng do `make-frame.js --guide` vẽ sẵn vào khung, và prompt chỉ yêu cầu GIỮ
+   NGUYÊN. Giữ nguyên một thứ có sẵn dễ hơn hẳn bịa ra đúng chỗ.
+   Vì sao đáng làm: đo trên ảnh có bóng đổ, máy dò theo khoảng-cách-tới-nền
+   phình hộp 6.6px (đỉnh 12px) vì nuốt cả bóng; cắt theo khoá màu lệch 0.2px,
+   do bóng là xám nên không bao giờ lọt vào mặt nạ magenta. */
+const guideMode = () => ($('aiGuide') && $('aiGuide').value) || '';
+const guideOn = () => guideMode() === 'ring';
+const chromaOn = () => guideMode() === 'bg';
+const GUIDE_BLOCK = `
+REGISTRATION MARKS — in the input image a thin magenta outline sits in the grey
+gap around every single keycap. They are measuring marks for a later automated
+step, not decoration, and they are the second most important thing in this
+image after the cap positions themselves.
+- Reproduce all of them exactly as they are: same place, same thickness, same
+  colour, same rounded shape, one around every cap with none missing.
+- Do not move, thicken, thin, recolour, fade, blur, stylise, interrupt or
+  remove any mark, and do not let a cap, an ornament or a shadow cover one.
+- Every mark stays OUTSIDE its cap, in the background gap. No mark may creep
+  onto a cap face, and no cap may grow outward over its mark.
+- Each cap stays in CONTACT with its own mark, exactly as in the input: the mark
+  hugs the cap edge and no strip of grey is visible between the two. Do not
+  shrink a cap away from its mark, and do not move a mark away from its cap —
+  if you can see grey between a cap and the mark around it, the cap is wrong.
+- Magenta belongs to the marks and to nothing else. Do not use magenta, pink,
+  fuchsia or violet anywhere else in the image — not on a cap, not in an
+  ornament, not in a glyph, not in the artwork.
+- Do not invent any additional outline, border or rim of your own around a cap.
+`;
+
+/* Nền khoá màu — thay cho vòng dấu, và ra đời vì VÒNG DẤU ĐÃ CHẾT TRÊN ẢNH
+   THẬT. Model không giữ vòng: nó đọc 33 vòng mảnh như hoạ tiết rồi vẽ lại thành
+   mấy dấu `+` tím rải rác trong khe. Nhìn lại thì đó là chuyện phải xảy ra —
+   một chi tiết mảnh, lặp 33 lần, không mang nghĩa gì, thì model "dọn dẹp".
+   Nền thì khác hẳn: nó không phải chi tiết mà là MÀU NỀN CỦA ẢNH, thứ prompt
+   vốn đã bắt giữ nguyên và model vốn đã có mọi lý do để giữ. Đúng nguyên lý
+   phông xanh của điện ảnh.
+   Bóng đổ đổ lên nền magenta thì thành magenta TỐI — vẫn magenta, vẫn bị loại
+   khỏi phím. Đo trên ảnh có bóng: khoá nền lệch 0.3px, máy dò cũ lệch 6.6px. */
+const CHROMA_BLOCK = `
+THE BACKGROUND IS A CHROMA KEY. The flat magenta behind and between the caps is
+not a design choice — it is a matte colour that a later automated step keys out
+to separate the caps. Treat it the way a film set treats a green screen.
+- Keep it EXACTLY the flat, uniform magenta it already is, edge to edge of the
+  image, at the same brightness everywhere. No gradient, no vignette, no
+  texture, no darkening near a cap, no lighting on it at all.
+- Do not restyle it, do not "improve" it, do not swap it for a tasteful colour,
+  do not put a surface, panel, tray, mat or table under the caps.
+- Magenta belongs to the background and to nothing else. Do not use magenta,
+  pink, fuchsia or violet on a cap, in an ornament, in a glyph or in the
+  artwork — a magenta pixel inside a cap will be keyed out and punch a hole in
+  that cap.
+- Nothing may spill onto it: no drop shadow, no contact shadow, no glow, no
+  bloom, no reflection, no coloured haze, no soft fringe. Every cap's colour
+  stops dead at its own edge, and the magenta runs clean right up to that edge.
+`;
+
+const SURFACE = {
+/* Khung chỉ mang HÌNH HỌC, khối để model vẽ.
+   Hai thứ đó tách rời được, và tách ra mới đúng: khoá hình học là thứ làm bước
+   split chạy được, còn bề mặt thì chẳng có lý do gì phải dựng bằng code —
+   dựng bằng code thì mọi phím nổi khối giống hệt nhau, đúng cái mà việc nhờ
+   model vẽ đang cố tránh.
+   Cả mục này xoay quanh MỘT ràng buộc: khối phải mọc VÀO TRONG đường bao sẵn
+   có, không được nở ra ngoài. Chân vát nở ra ngoài là lấn vào khe giữa hai
+   phím, mà khe là thứ duy nhất tách được hai phím lúc cắt. */
+model: `RELIEF — the input shows each key as a FLAT rounded rectangle. Turn every one of
+them into a real moulded plastic keycap, the way a keycap looks in a close-up
+product photo. This is the one thing you are asked to invent; everything about
+where the caps sit is already decided and must not move.
+
+THE OUTLINE OF EVERY CAP STAYS EXACTLY WHERE IT IS. All relief is built INWARD
+from the outline that is already there:
+- The bevelled skirt is cut INTO the cap, starting at the existing edge and
+  sloping inward and upward to the top face. It is never added outside the
+  edge, so the cap never grows, and the gap of flat background between two
+  neighbouring caps stays exactly as wide as it is in the input.
+- No cap gets wider, taller, rounder or straighter. If you overlay your output
+  on the input, every cap outline must line up.
+- Nothing at all is painted onto the background: no drop shadow, no contact
+  shadow, no ambient occlusion, no glow, no reflection. The cap is modelled but
+  it casts nothing. The strip between two caps stays pure flat background all
+  the way down.
+
+How the moulded cap should read:
+- The skirt runs all the way around, about 15% of the cap's short side wide,
+  and its shoulder is ROUNDED — no hard line anywhere between skirt and top
+  face. A crisp step there reads as a picture frame, not as plastic.
+- One single light source, upper left. The upper-left shoulder is the brightest
+  part of the cap; the lower-right skirt is the darkest.
+- The top face is slightly DISHED, not domed. Being concave, it is darkest just
+  inside the upper-left shoulder and brightens smoothly toward the lower-right.
+  A face brightest at its upper-left corner reads as a domed blob.
+- Matte plastic. A soft sheen along the upper-left shoulder is fine; mirror-like
+  gloss is not.
+- No drawn outline, no inked border, no dark rim around the cap edge — the shape
+  comes from shading alone. (A dark ring looks like it would help the splitter
+  find the cap edge; measured, it does the opposite: the splitter reads the ring
+  and the interior as two separate regions and the key count explodes.)
+- However dark you take the shading, no part of any cap may drift toward the
+  background grey. The darkest point of a skirt must still read clearly as cap,
+  not as background.`,
+
+flat: `SURFACE — the caps in the input are FLAT: a phone keyboard, not moulded plastic
+keycaps. Keep them flat. This is where repaints usually go wrong in the other
+direction: the model decides a "keycap" needs to look three-dimensional and
+sculpts one, which moves the cap edge and destroys the whole point of working
+from a fixed frame.
+- No bevelled skirt, no dished or domed top face, no chamfer, no rim, no
+  extruded side wall. Each cap is a plain rounded rectangle of flat colour.
+- No gloss, no specular highlight, no reflection, no material sheen.
+- Shading inside a cap, if any at all, stays extremely subtle — at most a barely
+  perceptible even tint from top to bottom. It must never read as a light
+  source, and it must never approach the background grey at any point.
+- No dark outline, no inner border and no rim of any kind around the cap edge.
+  The cap colour runs flat all the way to its own outline and stops there. (A
+  dark ring around each cap looks like it would help the splitter read the cap
+  edge; measured, it does the opposite — the splitter reads the ring and the
+  interior as two separate regions and the key count explodes.)
+- Every cap is one flat, even, vivid fill. Never manufacture contrast by
+  darkening the background near a cap — the cap's own colour must already sit
+  far from the background grey.
+- All of this happens INSIDE the cap's own outline. The cap casts nothing at
+  all onto the background.`,
+
+sculpted: `RELIEF — the caps in the input are MOULDED PLASTIC KEYCAPS and already carry
+their full three-dimensional shading. Keep every bit of it. This is where
+repaints usually go wrong: the new colour lands as one flat fill and the cap
+collapses into a sticker. Repaint the plastic, do not replace it with a decal.
+- Each cap keeps its bevelled skirt: a band running all the way around the cap,
+  about 15% of the cap's short side wide, sloping outward and downward from the
+  top face. Its shoulder is ROUNDED, not a hard step — there is no crisp line
+  anywhere between skirt and top face.
+- One single light source, upper left. The upper-left shoulder is the brightest
+  part of the whole cap; the lower-right skirt is the darkest. Do not reverse
+  this and do not add a second light.
+- The top face is slightly DISHED, not domed. Because it is concave the light
+  from the upper left falls on the far wall of the dish: the face is at its
+  darkest just inside the upper-left shoulder and brightens smoothly across to
+  the lower-right. A face that is brightest at the upper-left reads as a domed
+  blob, not a keycap.
+- Keep at least the tonal spread the input cap already has — read its lightest
+  and darkest pixel and keep that much separation in the repainted colour. A cap
+  filled with one flat tone is wrong no matter how vivid that tone is.
+- No dark outline, no inner border and no drawn rim around the cap edge. The
+  shape comes from shading only. (A dark ring looks like it would help the
+  splitter find the cap edge; measured, it does the opposite — the splitter
+  reads the ring and the interior as two separate regions and the key count
+  explodes.)
+- Never manufacture contrast by darkening the background near a cap, and never
+  let any part of a cap drift toward the background grey — the shading has to
+  stay inside the range the input cap already uses.
+- All of this happens INSIDE the cap's own outline. It is modelling, not a
+  shadow: the cap still casts nothing at all onto the background.`,
+};
+
+/* ── prompt "vẽ đè lên khung" ────────────────────────────────────────────────
+   Khác hẳn prompt sinh mới, và khác ở chỗ QUAN TRỌNG NHẤT: bỏ sạch phần LAYOUT.
+   Hình học đã nằm trong ảnh khung rồi, nhắc lại "10-9-9-5, hàng 2 thụt vào
+   nửa phím…" chỉ mời model vẽ lại bàn phím theo cách hiểu của nó — mà đó đúng
+   là thứ ta muốn tránh khi dùng khung.
+
+   Đổi lại phải nói rất gắt một điều mà prompt sinh mới không cần: KHÔNG ĐƯỢC
+   ĐỘNG VÀO HÌNH HỌC. Model ảnh có xu hướng "dọn dẹp" bố cục — căn lại, bo lại
+   góc, xê dịch phím vài pixel — và chỉ cần xê dịch là toạ độ khung mất giá trị,
+   tức mất luôn lý do dùng khung.
+
+   Phần màu, hoạ tiết, glyph thì giữ nguyên như prompt sinh mới, vì đó chính là
+   phần ta muốn model làm. */
+function buildSkinPrompt(name){
+  const t = THEMES[name];
+  const pal = curPalette(name);
+  const style = t ? t.style : 'pick one that fits the theme and keep it consistent everywhere';
+  const motif = t ? t.motif : 'six distinct objects iconic to the theme, one per cap';
+  const scene = t ? t.scene : 'one wide panoramic scene of the theme';
+  const orn   = t ? t.motif.split(',')[0].trim() : 'theme';
+  const ax = k => AX[k][1][variant[k]][1]
+    .replace('{M}', motif).replace('{S}', scene).replace('{O}', orn);
+  const wrap = (s, indent) => {
+    const out = []; let line = '';
+    for (const w of s.split(' ')){
+      if (line && (line + ' ' + w).length > 74 - indent.length){ out.push(line); line = w; }
+      else line = line ? line + ' ' + w : w;
+    }
+    if (line) out.push(line);
+    return out.join('\n' + indent);
+  };
+  const palette = pal
+    ? 'Palette — use these exact colours and no others:\n' +
+      pal.map((s, i) => `  ${PAL_SLOTS[i][0]} = ${s}`).join('\n')
+    : 'Palette: pick five colours that fit the theme — one base keycap colour, two\n' +
+      'main accents (A and B), one contrasting accent C, and one highlight colour.\n' +
+      'Make them VIVID and saturated; none may be grey, muted, dusty or pastel.';
+
+  return `You are given an image of a blank phone keyboard: 33 plain keycaps arranged in
+4 rows on a flat grey background. REPAINT these keycaps in the theme below.
+
+THE GEOMETRY IS FIXED AND MUST NOT CHANGE. This is the single most important
+rule. Every keycap in your output must sit at exactly the same position, with
+exactly the same width, height and corner radius as in the input image. Do not
+move, resize, rotate, straighten, re-space, re-align or "tidy up" anything. Do
+not add a cap, do not remove a cap, do not merge two caps, do not change how
+many caps are in a row. Do not crop, pad, zoom or change the aspect ratio. If
+you overlay your output on the input, every cap edge must line up.
+${guideOn() ? GUIDE_BLOCK : ''}${chromaOn() ? CHROMA_BLOCK : ''}
+Keep the background exactly the flat ${chromaOn() ? 'magenta' : 'grey'} it already is, over the whole image,
+right up to the edge of every cap${guideOn() ? ' (the magenta marks are the only\nthing in it that is not grey)' : ''}. Do not add a case, plate, tray, panel or
+border behind the caps.
+
+NOTHING MAY TOUCH THE BACKGROUND. Every pixel outside a cap's outline stays
+exactly as it is in the input${guideOn() ? ' — flat grey, plus the magenta marks' : ', the same flat grey'}. No drop shadow, no contact shadow, no ambient
+occlusion, no dark halo — and equally no GLOW, no neon bloom, no coloured haze,
+no light spill, no rim light, no reflection, no sparkle and no soft coloured
+fringe leaking out of a cap. A vivid or neon cap glows NOT AT ALL: its colour
+stops dead at its own edge. This holds even where two caps sit close together —
+the strip of background between them must stay pure grey the whole way down. The cap
+edge is a clean hard boundary.
+
+THEME: ${name}
+${palette}
+Artwork style: ${style}
+
+WHAT TO PAINT — only the surface of the caps changes:
+  row 1 (10 caps): ${wrap(ax('row1'), '                   ')}
+  row 2 (9 caps):  blank caps, decorated as described under DECORATION
+  row 3 (9 caps):  the wide cap on the left is Shift, the wide cap on the right
+                   is Backspace; the 7 caps between them are blank
+  row 4 (5 caps):  the wide cap on the left is the mode-switch cap, then a small
+                   cap, then the long Spacebar, then another small cap, then
+                   wide Enter on the right. Each of the two small caps carries a
+                   small ${orn} object.
+
+COLOUR PLACEMENT: ${wrap(ax('accent'), '')}
+
+PALETTE SPREAD: ${wrap(ax('spread'), '')}
+
+DECORATION: ${wrap(ax('orn'), '')}
+${wrap(ax('glyph'), '')}
+${wrap('The spacebar carries ' + ax('space') + '.', '')}
+
+${SURFACE[capStyle()]}
+
+RULES:
+- No letters, no numbers, no words, no legends on any cap. Not one single
+  alphanumeric character anywhere in the image.
+- Artwork stays ENTIRELY INSIDE its own cap. Nothing bleeds past a cap edge,
+  spans two caps, or trails into the gap between caps. No part of any ornament
+  may be the background colour or anything close to it.
+${ART_RULES[capStyle()]}
+- No watermark, no logo, no signature, no caption anywhere in the image.
+- Return one image the same size as the input.`;
 }
 
 /* ── cài đặt lưu trong trình duyệt ── */
@@ -1851,11 +3388,89 @@ function aiApplyProvider(keepKey){
   if (!keepKey) $('aiKey').value = localStorage.getItem(LS('key.' + p)) || '';
 }
 
+/* Ô chỉnh màu chỉ dựng một lần; về sau chỉ đổi value, kẻo đang gõ tên màu mà
+   dựng lại cả hàng thì mất con trỏ. */
+function palBuildEdit(){
+  const box = $('aiPalEdit');
+  box.innerHTML = '';
+  PAL_SLOTS.forEach(([, vi], i) => {
+    const w = document.createElement('div');
+    w.style.cssText = 'display:flex;gap:6px;align-items:center;width:100%';
+    w.innerHTML = `<span style="color:var(--muted);font-size:12px;min-width:68px">${vi}</span>`;
+    const c = document.createElement('input');
+    c.type = 'color'; c.value = customPal[i];
+    c.style.cssText = 'width:34px;height:26px;padding:0;border:1px solid var(--line);' +
+                      'border-radius:5px;background:none;flex-shrink:0';
+    const n = document.createElement('input');
+    n.type = 'text'; n.value = customPalName[i]; n.style.flex = '1';
+    n.placeholder = autoName(customPal[i]);
+    c.oninput = () => { customPal[i] = c.value; n.placeholder = autoName(c.value); palSave(); aiRebuild(); };
+    n.oninput = () => { customPalName[i] = n.value; palSave(); aiRebuild(); };
+    w.append(c, n); box.append(w);
+  });
+}
+const palSave = () => localStorage.setItem(LS('palCustom'),
+  JSON.stringify({ hex: customPal, name: customPalName }));
+
+/* Xem trước năm màu + khoảng cách tới nền, để thấy ngay màu nào sắp làm máy dò
+   hỏng trước khi tốn một lượt sinh ảnh. Năm ô trên một hàng thì chật, nên cho
+   xuống dòng được và chỉ giữ nhãn ngắn. */
+function palRender(themeName){
+  const custom = $('aiPal').value === '__custom';
+  $('aiPalEdit').style.display = custom ? '' : 'none';
+  const pal = curPalette(themeName), prev = $('aiPalPrev');
+  prev.innerHTML = '';
+  if (!pal){
+    prev.style.display = 'none';
+    $('aiPalNote').textContent = 'Chủ đề tự nhập mà không chọn bảng màu thì model tự chọn năm màu.';
+    return;
+  }
+  prev.style.display = '';
+  const warn = [];
+  pal.forEach((s, i) => {
+    const h = palHex(s), d = bgDist(h);
+    const side = lum(h) > lum('#7C7C7C') ? 'sáng hơn nền' : 'tối hơn nền';
+    const w = document.createElement('div');
+    w.style.cssText = 'display:flex;gap:6px;align-items:center;min-width:96px';
+    w.title = `${PAL_SLOTS[i][1]}: ${s} — ${side}, lệch nền ${d}`;
+    w.innerHTML =
+      `<i style="width:22px;height:22px;border-radius:5px;flex-shrink:0;` +
+      `border:1px solid var(--line);background:${h}"></i>` +
+      `<b style="font-size:11px;color:${d < 90 ? 'var(--danger)' : 'var(--muted)'};` +
+      `width:auto;text-align:left">${PAL_SLOTS[i][1]} ${d}</b>`;
+    prev.append(w);
+    if (d < 90) warn.push(`${PAL_SLOTS[i][1]} chỉ lệch nền ${d}`);
+  });
+  $('aiPalNote').textContent = warn.length
+    ? '⚠ ' + warn.join(' · ') + '. Dưới 90 là máy dò bắt đầu hỏng, dưới 40 thì mất hẳn phím.'
+    : 'Cả năm màu đều lệch nền #7C7C7C ≥ 90 — an toàn cho bước dò phím. Số bên cạnh ô màu là khoảng cách RGB tới nền.';
+  $('aiPalNote').style.color = warn.length ? 'var(--danger)' : '';
+}
+
 function aiInit(){
   const sel = $('aiTheme');
   Object.keys(THEMES).forEach(n => sel.add(new Option(n, n)));
   sel.add(new Option('Tự nhập…', '__custom'));
   sel.value = localStorage.getItem(LS('theme')) || 'Christmas';
+  const ps = $('aiPal');
+  ps.add(new Option('Theo chủ đề', '__theme'));
+  Object.keys(PALETTES).forEach(n => ps.add(new Option(n, n)));
+  ps.add(new Option('Tự chọn…', '__custom'));
+  ps.value = localStorage.getItem(LS('pal')) || '__theme';
+  $('aiMode').value = localStorage.getItem(LS('mode')) || 'text';
+  $('aiCap').value  = localStorage.getItem(LS('cap'))  || 'model';
+  $('aiGuide').value = localStorage.getItem(LS('guide')) || 'bg';
+  if (!ps.value) ps.value = '__theme';
+  try {
+    const c = JSON.parse(localStorage.getItem(LS('palCustom')) || 'null');
+    /* Bản cũ lưu 3 màu; đọc lên thiếu ô thì bù bằng mặc định, kẻo customPal[3]
+       là undefined rồi ô màu render ra rỗng. */
+    if (c){
+      customPal = PAL_SLOTS.map((_, i) => c.hex?.[i] || PAL_DEFAULT[i]);
+      customPalName = PAL_SLOTS.map((_, i) => c.name?.[i] || '');
+    }
+  } catch {}
+  palBuildEdit();
   $('aiProv').value = localStorage.getItem(LS('prov')) || 'google';
   $('aiVar').value  = localStorage.getItem(LS('var'))  || 'base';
   if ($('aiVar').value === 'rand') rollVariant();
@@ -1868,14 +3483,77 @@ function aiThemeName(){
     ? ($('aiCustom').value.trim() || 'Custom')
     : $('aiTheme').value;
 }
+/* Ảnh khung cho chế độ vẽ đè: giữ sẵn base64 để nhét thẳng vào lời gọi API. */
+let tplImg = null;
+
 function aiRebuild(){
+  const skin = $('aiMode').value === 'skin';
+  $('aiTplRow').style.display = skin ? '' : 'none';
+  $('aiModeNote').textContent = skin
+    ? 'Gửi kèm ảnh khung, bảo model chỉ SƠN LẠI mặt phím và cấm động vào hình học. ' +
+      'Khung dựng bằng node test_resource/make-template.js. Hiện chỉ chạy với Gemini.'
+    : 'Model tự dựng cả bố cục từ chữ. Không cần ảnh khung, nhưng bố cục mỗi lần một khác.';
+  $('aiCapRow').style.display = skin ? '' : 'none';
+  $('aiCapNote').style.display = skin ? '' : 'none';
+  $('aiCapNote').textContent = {
+    model:    'Nạp khung PHẲNG (node test_resource/make-frame.js). Code chỉ khoá hình học, ' +
+              'khối keycap do model vẽ — nên mỗi phím nổi khối một kiểu thay vì giống hệt nhau. ' +
+              'Ràng buộc sống còn: khối mọc VÀO TRONG đường bao, không nở ra lấn khe.',
+    flat:     'Nạp khung PHẲNG (node test_resource/make-frame.js). Giữ nguyên phẳng như 4.jpeg.',
+    sculpted: 'Nạp khung ĐÃ CÓ KHỐI (node test_resource/make-frame.js --style sculpted) — khối do ' +
+              'code dựng, model chỉ sơn lại. Đều tay nhưng phím nào cũng nổi giống nhau. Phím kem ' +
+              'trên nền #7C7C7C chỉ có dải 1.3:1, thêm --bg \'#4A4A4A\' cho 1.7:1.',
+  }[capStyle()];
+  $('aiGuideRow').style.display = skin ? '' : 'none';
+  $('aiGuideNote').style.display = skin ? '' : 'none';
+  $('aiGuideNote').textContent = {
+    '':     'Cắt bằng: node test_resource/cut-by-geometry.js <ảnh> — dùng toạ độ 33 phím đã biết, ' +
+            'không dò gì cả.',
+    bg:     'Khung: node test_resource/make-frame.js --bg \'#FF00FF\'. Ảnh sinh ra nạp thẳng vào web ' +
+            '(tự tách nền chroma khi nạp) hoặc cắt bằng split-by-colour.js — script tự nhận chế độ.',
+    ring:   '⚠ Đã thử trên ảnh thật và HỎNG: model không giữ vòng, nó vẽ lại thành mấy dấu + rải rác. ' +
+            'Ảnh vòng cũ vẫn nạp được vào web (tự trung hoà vòng) hoặc split-by-colour.js.',
+  }[guideMode()];
   $('aiCustomRow').style.display = $('aiTheme').value === '__custom' ? '' : 'none';
   $('aiVarNote').textContent = $('aiVar').value === 'base'
-    ? 'Bố cục y hệt hai ảnh mẫu. Chọn “Ngẫu nhiên” hoặc bấm 🎲 để đổi chỗ đặt màu, ' +
+    ? 'Bố cục y hệt hai ảnh mẫu. Chọn “Ngẫu nhiên” hoặc bấm nút gieo để đổi chỗ đặt màu, ' +
       'chỗ đặt hoạ tiết, glyph và dáng phím — phần ràng buộc kỹ thuật giữ nguyên.'
     : variantLabel();
-  $('aiPrompt').value = buildPrompt(aiThemeName());
+  palRender(aiThemeName());
+  $('aiPrompt').value = skin ? buildSkinPrompt(aiThemeName()) : buildPrompt(aiThemeName());
 }
+
+$('aiMode').onchange = () => {
+  localStorage.setItem(LS('mode'), $('aiMode').value); aiRebuild();
+};
+$('aiCap').onchange = () => {
+  localStorage.setItem(LS('cap'), $('aiCap').value); aiRebuild();
+};
+$('aiGuide').onchange = () => {
+  localStorage.setItem(LS('guide'), $('aiGuide').value); aiRebuild();
+};
+$('aiTplPick').onclick = () => $('aiTplFile').click();
+$('aiTplFile').onchange = e => {
+  const f = e.target.files[0];
+  if (!f) return;
+  const rd = new FileReader();
+  rd.onload = () => {
+    /* Tách phần base64 khỏi data URL — API nhận chuỗi base64 trần. */
+    tplImg = { mime: f.type || 'image/png', b64: String(rd.result).split(',')[1] };
+    $('aiTplName').textContent = f.name;
+  };
+  rd.readAsDataURL(f);
+};
+
+$('aiPal').onchange = () => {
+  localStorage.setItem(LS('pal'), $('aiPal').value); aiRebuild();
+};
+/* Gieo màu: lấy đại một bộ dựng sẵn khác bộ đang chọn. */
+$('aiPalDice').onclick = () => {
+  const names = Object.keys(PALETTES).filter(n => n !== $('aiPal').value);
+  $('aiPal').value = names[Math.floor(Math.random() * names.length)];
+  $('aiPal').onchange();
+};
 
 $('aiVar').onchange = () => {
   if ($('aiVar').value === 'base') variant = baseVariant(); else rollVariant();
@@ -1908,7 +3586,7 @@ $('aiCopy').onclick = async () => {
    header CORS). OpenAI thì KHÔNG — preflight qua nhưng response thật không có
    Access-Control-Allow-Origin, nên bắt buộc phải qua proxy; đó là lý do có ô
    Base URL. Key nằm lộ trong máy người dùng, đã cảnh báo ngay trên giao diện. */
-async function genGoogle(key, model, aspect, size, prompt){
+async function genGoogle(key, model, aspect, size, prompt, refImg){
   const a = G_ASPECT[aspect];
   if (!a) throw new Error(`Tỉ lệ "${aspect}" không hợp lệ. Nhận: ${Object.keys(G_ASPECT).join(' ')}`);
   const cfg = { image: { aspectRatio: 'ASPECT_RATIO_' + a } };
@@ -1923,8 +3601,14 @@ async function genGoogle(key, model, aspect, size, prompt){
     `https://generativelanguage.googleapis.com/v1/models/${encodeURIComponent(model)}:generateContent`,
     { method:'POST',
       headers:{ 'x-goog-api-key':key, 'Content-Type':'application/json' },
-      body: JSON.stringify({ contents:[{ parts:[{ text:prompt }] }],
-                             generationConfig:{ responseFormat: cfg } }) });
+      /* Có ảnh khung thì gửi ẢNH TRƯỚC, chữ sau. Thứ tự này quan trọng: phần
+         chữ toàn là chỉ dẫn thao tác *lên* ảnh, đặt ảnh trước thì model có đối
+         tượng để bám khi đọc chỉ dẫn. */
+      body: JSON.stringify({
+        contents:[{ parts: refImg
+          ? [{ inlineData:{ mimeType: refImg.mime, data: refImg.b64 } }, { text: prompt }]
+          : [{ text: prompt }] }],
+        generationConfig:{ responseFormat: cfg } }) });
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(j.error?.message || `HTTP ${r.status}`);
   const part = (j.candidates?.[0]?.content?.parts || [])
@@ -1957,12 +3641,18 @@ $('aiGo').onclick = async () => {
   if (!model)  return setAiMsg('Chưa nhập tên model.', 'err');
   if (!prompt) return setAiMsg('Prompt đang trống.', 'err');
   if (prov === 'openai' && !extra) return setAiMsg('Chưa nhập Base URL.', 'err');
+  const skin = $('aiMode').value === 'skin';
+  if (skin && !tplImg) return setAiMsg('Chế độ vẽ đè cần ảnh khung — bấm “Chọn ảnh khung…”.', 'err');
+  if (skin && prov !== 'google')
+    return setAiMsg('Vẽ đè lên khung hiện chỉ chạy với Google Gemini — OpenAI chưa nối phần gửi ảnh.', 'err');
 
   $('aiGo').disabled = true;
-  setAiMsg('Đang sinh ảnh… thường mất 15–60 giây.');
+  setAiMsg(skin ? 'Đang vẽ đè lên khung… thường mất 15–60 giây.'
+                : 'Đang sinh ảnh… thường mất 15–60 giây.');
   try {
-    const url = prov === 'google' ? await genGoogle(key, model, size, extra, prompt)
-                                  : await genOpenAI(key, model, size, extra, prompt);
+    const url = prov === 'google'
+      ? await genGoogle(key, model, size, extra, prompt, skin ? tplImg : null)
+      : await genOpenAI(key, model, size, extra, prompt);
     setAiMsg('Đã có ảnh — đang dò phím…', 'ok');
     loadImage(url, () => { $('btnDetect').click(); setAiMsg('Xong. Xem kết quả bên dưới.', 'ok'); });
   } catch (e){
@@ -1994,7 +3684,7 @@ let asideWant = +localStorage.getItem(LS('asideW')) || ASIDE_DEF;
 function applyAsideW(){
   const max = Math.max(ASIDE_MIN, innerWidth - STAGE_MIN);
   aside.style.width = Math.round(Math.min(Math.max(asideWant, ASIDE_MIN), max)) + 'px';
-  syncOverlaySize();   // #stage hẹp/rộng lại thì ảnh co giãn theo, overlay phải bám kịp
+  applyZoom();   // #stage hẹp/rộng lại thì ảnh co giãn theo, overlay phải bám kịp
 }
 applyAsideW();
 addEventListener('resize', applyAsideW);
