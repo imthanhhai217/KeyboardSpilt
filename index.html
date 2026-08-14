@@ -37,6 +37,32 @@
      mỗi hệ điều hành vẽ một kiểu và không đổi màu theo trạng thái nút. */
   .ic{width:15px;height:15px;flex:none;fill:none;stroke:currentColor;
     stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+
+  /* ── chip chọn một trong nhiều ─────────────────────────────────────────
+     Bọc quanh một <select> thật vẫn nằm đó (ẩn đi): mọi đoạn JS cũ đọc/ghi
+     .value và bắt sự kiện change không phải sửa một dòng nào. */
+  .chips{display:flex;flex-wrap:wrap;gap:5px;flex:1;min-width:0}
+  .chips button{padding:4px 9px;font-size:11.5px;border-radius:999px;line-height:1.35;
+    background:transparent;color:var(--muted);border:1px solid var(--line)}
+  .chips button:hover:not(:disabled){color:var(--fg);border-color:var(--accent);background:transparent}
+  .chips button[aria-pressed=true]{background:rgba(59,130,246,.16);border-color:var(--accent);
+    color:#cfe3ff;font-weight:500}
+  .chips button[aria-pressed=true]:hover{background:rgba(59,130,246,.24);color:#fff}
+
+  /* ── công tắc bật/tắt ──────────────────────────────────────────────────
+     Vẫn là <input type=checkbox> thật, chỉ vẽ lại — nên phím Tab, phím Space
+     và mọi đoạn JS đọc .checked đều nguyên vẹn. */
+  input[type=checkbox].sw{appearance:none;-webkit-appearance:none;margin:0;
+    width:34px;height:19px;border-radius:999px;background:var(--panel2);
+    border:1px solid var(--line);position:relative;cursor:pointer;flex:none;
+    transition:background .15s,border-color .15s}
+  input[type=checkbox].sw::after{content:'';position:absolute;top:2px;left:2px;
+    width:13px;height:13px;border-radius:50%;background:var(--muted);
+    transition:transform .15s,background .15s}
+  input[type=checkbox].sw:checked{background:var(--accent);border-color:var(--accent)}
+  input[type=checkbox].sw:checked::after{transform:translateX(15px);background:#fff}
+  input[type=checkbox].sw:focus-visible{outline:2px solid var(--accent2);outline-offset:2px}
+  label.chk:has(.sw){gap:9px;color:var(--fg)}
   button.iconbtn{padding:6px;width:32px}
   select,input[type=text],input[type=password],textarea{background:var(--panel2);color:var(--fg);
     border:1px solid var(--line);border-radius:6px;padding:5px 8px;font:inherit;font-size:13px}
@@ -210,7 +236,7 @@
   <button id="btnPick">Chọn ảnh</button>
   <button id="btnDetect" class="primary" disabled>Dò phím tự động</button>
   <label class="chk" title="Nạp ảnh xong là chạy dò luôn, khỏi bấm nút">
-    <input type="checkbox" id="autoRun"> Tự dò khi thêm ảnh</label>
+    <input type="checkbox" class="sw" id="autoRun"> Tự dò khi thêm ảnh</label>
   <input type="file" id="file" accept="image/*" hidden>
 </header>
 
@@ -303,7 +329,7 @@
             <option value="deep">Sâu — keycap phím cơ, chân vát cao</option>
           </select></div>
         <div class="row hint" id="aiReliefNote"></div>
-        <div class="row"><label class="chk"><input type="checkbox" id="aiMural">
+        <div class="row"><label class="chk"><input type="checkbox" class="sw" id="aiMural">
           Tranh liền phím — một bức trải qua nhiều phím</label></div>
         <div class="row" id="aiMuralRow"><span>Khối tranh</span>
           <select id="aiMuralWhere" style="flex:1"></select>
@@ -359,7 +385,7 @@
     <details class="sec" open>
       <summary>Tham số dò phím</summary>
       <div class="secbody">
-      <div class="row"><label class="chk"><input type="checkbox" id="auto" checked>
+      <div class="row"><label class="chk"><input type="checkbox" class="sw" id="auto" checked>
         Tự dò ngưỡng (khuyên dùng)</label></div>
       <div class="row"><span>Màu nền</span>
         <i id="bgSwatch" style="width:22px;height:22px;border-radius:5px;
@@ -385,7 +411,7 @@
       <div class="row hint">Bỏ trống thì máy tự đoán. Điền vào (đếm từ hàng trên
         cùng xuống) thì máy chỉ nhận tổ hợp tham số nào ra đúng cấu trúc đó —
         chắc ăn hơn hẳn với ảnh khó.</div>
-      <div class="row"><label class="chk"><input type="checkbox" id="showMask">
+      <div class="row"><label class="chk"><input type="checkbox" class="sw" id="showMask">
         Xem mặt nạ (vùng hồng = phần sẽ cắt ra)</label></div>
       <div class="row hint">Mặt nạ hụt mất chân phím → giảm “ngưỡng viền phím”.
         Mặt nạ lem sang bóng đổ hoặc dính phím kề bên → tăng lên.</div>
@@ -441,9 +467,9 @@
         <input type="range" id="erode" min="0" max="6" value="0"><b id="erodeV">0</b></div>
       <div class="row"><span>Mượt viền</span>
         <input type="range" id="feather" min="0" max="5" value="0"><b id="featherV">0</b></div>
-      <div class="row"><label class="chk"><input type="checkbox" id="decon" checked>
+      <div class="row"><label class="chk"><input type="checkbox" class="sw" id="decon" checked>
         Khử ám màu nền ở mép</label></div>
-      <div class="row"><label class="chk"><input type="checkbox" id="keepShadow">
+      <div class="row"><label class="chk"><input type="checkbox" class="sw" id="keepShadow">
         Giữ bóng đổ (đen bán trong suốt)</label></div>
       <div class="row hint" id="shadowNote">Mặt nạ chỉ ôm thân phím nên phím cắt ra
         mất bóng, nhìn bẹt hơn ảnh gốc. Bật ô này thì bóng được giữ lại dưới dạng
@@ -3140,29 +3166,64 @@ lamp.
    chuyện tương tự, miễn tranh dừng lại ở mép mỗi phím.
    Nên bật khối này thì phải TẮT luật kia, không thì prompt tự cãi nhau — đúng
    cái bẫy đã dính một lần với màu violet của Halloween. */
+/* Mỗi khối kèm KÍCH THƯỚC bằng chữ. Không có nó thì model không biết bức tranh
+   rộng mấy phím, và mặc định của nó là vẽ vừa khít một phím. */
 const MURAL_WHERE = {
-  left:   ['góc trái',    'the first 3 caps of row 2 and the first 3 caps of row 3'],
-  right:  ['góc phải',    'the last 3 caps of row 2 and the last 3 caps of row 3, Backspace included'],
-  centre: ['cụm giữa',    'the middle 4 caps of row 2 and the middle 4 caps of row 3'],
-  row2:   ['cả hàng 2',   'every cap of row 2'],
-  rows:   ['ba hàng chữ', 'every cap of rows 1, 2 and 3'],
+  left:   ['góc trái',    'the first 3 caps of row 2 and the first 3 caps of row 3',
+                          '3 caps wide and 2 rows tall'],
+  right:  ['góc phải',    'the last 3 caps of row 2 and the last 3 caps of row 3, Backspace included',
+                          '3 caps wide and 2 rows tall'],
+  centre: ['cụm giữa',    'the middle 4 caps of row 2 and the middle 4 caps of row 3',
+                          '4 caps wide and 2 rows tall'],
+  row2:   ['cả hàng 2',   'every cap of row 2',
+                          '9 caps wide and 1 row tall'],
+  rows:   ['ba hàng chữ', 'every cap of rows 1, 2 and 3',
+                          '10 caps wide and 3 rows tall'],
 };
 const MURAL_KEYS = Object.keys(MURAL_WHERE);
 let muralWhere = 'left';
 const muralOn = () => $('aiMural').checked;
 
+/* Bản đầu hỏng đúng kiểu đáng lo nhất: model đọc "mỗi phím mang một mảnh của
+   bức tranh" rồi vẽ cho MỖI PHÍM MỘT BỨC HOÀN CHỈNH — sáu phím ra sáu cảnh cực
+   quang, mỗi cảnh đủ trời, núi, hồ. Câu "not one picture repeated per cap" có
+   trong prompt mà vẫn không cản được.
+   Nhìn lại thì cấm suông là không đủ, vì mặc định của model là "vẽ vừa khít
+   khung tranh", mà nó coi mỗi phím là một khung. Phải đánh vào chính cái mặc
+   định đó bằng ba thứ CỤ THỂ ĐO ĐƯỢC, thay cho một câu cấm:
+     - KÍCH THƯỚC: nói bức tranh rộng mấy phím, cao mấy hàng.
+     - TỈ LỆ VẬT THỂ: một ngọn núi phải trải qua hai ba phím. Đây là thứ mạnh
+       nhất — vật thể to hơn một phím thì không cách nào nhét vừa một phím.
+     - CẤM BỐ CỤC RIÊNG: không phím nào được có đường chân trời riêng, chủ thể
+       riêng, hay đủ bộ trời-đất. Phần lớn phím chỉ được mang một mảnh vô
+       nghĩa — toàn trời, hoặc toàn nước.
+   Thêm mốc canh liên tục: đường chân trời là MỘT đường thẳng chạy suốt khối ở
+   cùng một độ cao trên mọi phím cùng hàng. */
 const muralBlock = (t, bgHex) => {
-  const where = MURAL_WHERE[muralWhere][1];
+  const [, where, shape] = MURAL_WHERE[muralWhere];
   const subj = t ? t.scene : 'one scene drawn from the theme';
   return `
-MURAL ACROSS CAPS: ${where} together carry ONE single picture — ${subj} —
-not one picture repeated per cap. Compose the picture once across that whole
-block, then let the caps take their own part of it: each cap shows exactly the
-slice of the picture that falls where that cap sits, at the same scale and the
-same alignment as its neighbours, so that lining the caps up reconstructs the
-picture. A shape crossing a cap boundary continues on the next cap at the very
-same height, as if the picture were printed on one sheet and the caps punched
-out of it.
+MURAL ACROSS CAPS — read this twice, it is the part most likely to go wrong.
+${where} form one block, ${shape}. Paint ONE single picture — ${subj} — at the
+size of that WHOLE BLOCK, and then let each cap show only the part of it that
+falls behind that cap. Think of it as one poster with cap-shaped windows cut
+into it, not as a set of caps each given a picture.
+- Every cap carries a FRAGMENT, and most fragments make no sense alone. Some
+  caps are nothing but sky. Some are nothing but water. Some catch only the
+  flank of a mountain running off both edges. That is correct and it is what
+  the result must look like.
+- NO cap may hold a complete composition. No cap gets its own horizon line, its
+  own centred subject, its own sky-above-ground arrangement, its own little
+  scene. If a cap could be framed on its own and still read as a finished
+  picture, you have made the mistake this whole block exists to prevent.
+- Scale: the picture is ${shape}, so its features are BIGGER THAN ONE CAP. A
+  mountain spans two or three caps. The horizon is one single straight line
+  crossing the entire block at the same height on every cap of a row, meeting
+  the cap edges exactly where its neighbours meet theirs. A shape crossing a
+  cap boundary continues on the next cap at the very same height and the very
+  same thickness.
+- Do not repeat, mirror or re-draw the subject cap by cap. The subject appears
+  ONCE in the whole block.
 - The gaps stay background and nothing else. The picture does NOT continue into
   the strip between two caps, and nothing bridges that strip — no glow, no
   shadow, no smear, no faint continuation. Each cap's slice stops dead at that
@@ -3277,9 +3338,12 @@ const hex2rgb = h => [1,3,5].map(i => parseInt(h.substr(i,2),16));
    còn ghi chú độ nổi báo một nẻo.
    Đo ở độ sáng danh nghĩa của màu: hai đầu tối/sáng đã được pickBg lo, con số
    ở đây trả lời "màu này cách nền bao xa", câu hỏi mà người dùng đang hỏi. */
-const bgDistTo = (h, bgHex) => {
-  const b = hex2rgb(bgHex);
-  return Math.round(Math.hypot(...hex2rgb(h).map((v,i) => v - b[i])));
+const bgDistTo = (h, bgHex, ramp) => {
+  const b = hex2rgb(bgHex), c = hex2rgb(h);
+  let m = Infinity;
+  for (const k of (ramp ? [ramp[0], 1, ramp[1]] : [1]))
+    m = Math.min(m, Math.hypot(...c.map((v,i) => v*k - b[i])));
+  return Math.round(m);
 };
 const lum    = h => { const [r,g,b] = hex2rgb(h); return 0.299*r + 0.587*g + 0.114*b; };
 
@@ -3966,9 +4030,14 @@ function palRender(themeName){
   }
   prev.style.display = '';
   const warn = [];
+  /* Đo với CẢ DẢI đổ bóng, không phải chỉ độ sáng danh nghĩa. Trước đó hai chỗ
+     đá nhau ngay trên cùng một màn hình: ghi chú độ nổi báo đỏ "cách nền 89,
+     dưới 90 là hỏng" còn ô bảng màu ngay dưới báo "cả năm màu ≥ 90 — an toàn".
+     Cả hai đều đúng theo thước của mình, và đúng kiểu đó thì vô dụng. Con số
+     đáng tin là con số TỆ NHẤT mà ảnh thật sẽ gặp. */
   const useBg = pickBg(pal.map(palHex), reliefRamp());
   pal.forEach((s, i) => {
-    const h = palHex(s), d = bgDistTo(h, useBg);
+    const h = palHex(s), d = bgDistTo(h, useBg, reliefRamp());
     const side = lum(h) > lum(useBg) ? 'sáng hơn nền' : 'tối hơn nền';
     const w = document.createElement('div');
     w.style.cssText = 'display:flex;gap:6px;align-items:center;min-width:96px';
@@ -4005,8 +4074,54 @@ function palRender(themeName){
       'Đổi bảng màu, hoặc chuyển "Vòng dấu / nền" sang lựa chọn khác.'
     : warn.length
     ? '⚠ ' + warn.join(' · ') + '. Dưới 90 là máy dò bắt đầu hỏng, dưới 40 thì mất hẳn phím.'
-    : genNote + `Cả năm màu đều lệch nền ${useBg} ≥ 90 — an toàn cho bước dò phím. Số bên cạnh ô màu là khoảng cách RGB tới nền đó.`;
+    : genNote + `Cả năm màu đều lệch nền ${useBg} ≥ 90 — an toàn cho bước dò phím. Số bên cạnh ô ` +
+      `màu là khoảng cách RGB tới nền đó` +
+      (reliefMode() === 'flat' ? '.' : ', đo ở chỗ tối nhất mà đổ bóng kéo màu tới.');
   note.style.color = (warn.length || clash.length) ? 'var(--danger)' : '';
+}
+
+/* ── chip hoá một <select> ───────────────────────────────────────────────────
+   Ẩn select đi rồi vẽ một hàng nút thay nó. Select THẬT vẫn ở lại DOM và vẫn
+   là nguồn sự thật duy nhất: chip bấm vào thì ghi .value rồi phát 'change'
+   đúng như người dùng tự chọn. Nhờ vậy không đoạn JS nào phải sửa — kể cả mấy
+   chỗ tự đặt .value từ code (gieo biến thể, nút gieo bảng màu, lúc nạp cài
+   đặt) — chỉ cần vẽ lại chip sau đó, việc mà syncChips() làm.
+   Chỉ dùng cho danh sách NGẮN. Bảng màu 16 mục hay chủ đề 16 mục mà rải chip
+   thì cả bảng điều khiển thành một bãi nút, select cuộn được vẫn hơn. */
+const chipBoxes = [];
+function chipify(id){
+  const sel = $(id);
+  if (!sel || sel.dataset.chipped) return;
+  sel.dataset.chipped = '1';
+  sel.style.display = 'none';
+  const box = document.createElement('div');
+  box.className = 'chips';
+  [...sel.options].forEach(o => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    /* Nhãn chip lấy phần TRƯỚC dấu gạch dài: mục select viết "Rõ — chân vát và
+       mặt hơi lõm", phần sau là lời giải thích, đã có dòng ghi chú ngay dưới lo
+       rồi. Nhét cả câu vào chip thì chip dài bằng cả hàng. */
+    b.textContent = o.textContent.split(' — ')[0].trim();
+    if (o.textContent.includes(' — ')) b.title = o.textContent;
+    b.onclick = () => {
+      if (sel.disabled) return;
+      sel.value = o.value;
+      sel.dispatchEvent(new Event('change', { bubbles: true }));
+      syncChips();
+    };
+    box.appendChild(b);
+  });
+  sel.after(box);
+  chipBoxes.push([sel, box]);
+  syncChips();
+}
+function syncChips(){
+  for (const [sel, box] of chipBoxes)
+    [...box.children].forEach((b, i) => {
+      b.setAttribute('aria-pressed', String(sel.options[i].value === sel.value));
+      b.disabled = sel.disabled;
+    });
 }
 
 function aiInit(){
@@ -4046,6 +4161,8 @@ function aiInit(){
   $('aiMuralWhere').value = muralWhere;
   if ($('aiVar').value === 'base') rollPalette(); else rollVariant();
   aiApplyProvider();
+  ['aiProv','aiMode','aiCap','aiGuide','aiVariety','aiRelief','aiMuralWhere',
+   'aiVar','aiRetry', 'flat','layout','alphaMode'].forEach(chipify);
   aiRebuild();
 }
 
@@ -4129,6 +4246,7 @@ function aiRebuild(){
     : 'Tắt: mỗi hoạ tiết nằm gọn trong một phím. Bật để làm bộ keycap kiểu tranh ghép.';
   palRender(aiThemeName());
   $('aiPrompt').value = skin ? buildSkinPrompt(aiThemeName()) : buildPrompt(aiThemeName());
+  syncChips();          // mấy chỗ tự đặt .value từ code cũng phải thấy trên chip
 }
 
 $('aiMode').onchange = () => {
